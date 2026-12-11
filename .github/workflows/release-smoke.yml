@@ -135,8 +135,8 @@ jobs:
           want="arena ${TAG#v}"
           got=$("$bin" --version 2>&1)
           say "version_rc=$? 得到 [$got] 期望 [$want]"
-          say "== import --print-schema"
-          "$bin" import --print-schema >> "$rep" 2>&1; say "print_schema_rc=$?"
+          say "== import-client/import-server --print-schema"
+          "$bin" import-client --print-schema >> "$rep" 2>&1 && "$bin" import-server --print-schema >> "$rep" 2>&1; say "print_schema_rc=$?"
           say "== probe --json"
           "$bin" probe --json >> "$rep" 2>&1; say "probe_rc=$?"
           bad=$(grep -E '_rc=[1-9]' "$rep" | tr '\n' ' ')
