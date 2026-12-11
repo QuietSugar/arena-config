@@ -66,34 +66,40 @@ jobs:
           done
 
       - name: 匿名安装（与用户同样的命令）
+        id: inst
         env:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          set -eu
-          dir="$RUNNER_TEMP/arena-smoke"
-          mkdir -p "$dir"
+          set -u
+          # 把所有线索收进一个文件：本环境取不到 job 日志，
+          # 只能靠 core.setFailed 的注解把现场带出来。
+          rep="$RUNNER_TEMP/report.txt"
+          : > "$rep"
+          say() { echo "$@" | tee -a "$rep"; }
+          dir="$RUNNER_TEMP/arena-smoke"; mkdir -p "$dir"
           script="$RUNNER_TEMP/install-arena.sh"
-          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/install-arena.sh" -o "$script"
-          # 安装脚本自带 sha256 校验；这里只提供目录与版本
-          ARENA_INSTALL_DIR="$dir" ARENA_VERSION="$TAG" sh "$script"
-          echo "ARENA_BIN=$dir/arena" >> "$GITHUB_ENV"
-
-      - name: 诊断安装结果（失败时也留证据）
-        if: always()
-        # 只用 POSIX sh 的语法（macOS 上的 sh 与 bash 行为不同，且这里取不到 job 日志）。
-        env:
-          TAG: ${{ steps.v.outputs.tag }}
-        run: |
-          want="arena ${TAG#v}"
-          echo "--- 目录 ---"
-          ls -l "$RUNNER_TEMP/arena-smoke" || true
-          echo "--- 执行 ---"
-          out=$("$RUNNER_TEMP/arena-smoke/arena" --version 2>&1) || true
-          echo "输出=[$out] 期望=[$want]"
-          case "$out" in
-            "$want") echo "::notice::版本正确 [$out]" ;;
-            *)       echo "::error::版本不一致：得到 [$out]，期望 [$want]" ;;
-          esac
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${GITHUB_SHA}/scripts/install-arena.sh" -o "$script"
+          say "== 安装脚本首行: $(head -1 "$script")"
+          say "== 运行安装"
+          ARENA_INSTALL_DIR="$dir" ARENA_VERSION="$TAG" sh -x "$script" >> "$rep" 2>&1
+          say "install_rc=$?"
+          say "== 目录"; ls -la "$dir" >> "$rep" 2>&1 || true
+          say "== arena 文件类型"; file "$dir/arena" >> "$rep" 2>&1 || true
+          say "== 输出 sha256"; shasum -a 256 "$dir/arena" >> "$rep" 2>&1 || true
+          {
+            echo "== 现场（末尾 45 行）=="
+            tail -45 "$rep"
+          } > "$RUNNER_TEMP/msg.txt"
+          if [ ! -x "$dir/arena" ]; then
+            # 注解是唯一能带出信息的通道（本环境读不到 job 日志）
+            node -e '
+              const fs=require("fs");
+              let m=fs.readFileSync(process.env.RUNNER_TEMP+"/msg.txt","utf8");
+              if (m.length > 60000) m = m.slice(-60000);
+              process.stdout.write("::error::"+m.replace(/\r?\n/g,"%0A")+"\n");
+            ' || echo "::error::无法读取现场报告"
+            exit 1
+          fi
 
       - name: 校验版本与自检
         env:
