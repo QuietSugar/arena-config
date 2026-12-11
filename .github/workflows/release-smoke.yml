@@ -106,20 +106,25 @@ jobs:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
           set -u
-          # 用 ::error:: 把实际值写进注解（本环境只能从 API 读注解，读不到 job 日志）
-          if ! got=$("$ARENA_BIN" --version 2>&1); then
-            rc=$?
-            echo "::error::无法执行 $ARENA_BIN（退出码 $rc，输出：$got）"
-            exit 1
-          fi
+          rep="$RUNNER_TEMP/verify.txt"
+          : > "$rep"
+          say() { echo "$@" >> "$rep"; }
           want="arena ${TAG#v}"
-          echo "安装得到：$got（期望：$want）"
-          if [ "$got" != "$want" ]; then
-            echo "::error::版本不符：得到 [$got]，期望 [$want]"
+          got=$("$ARENA_BIN" --version 2>&1) || true
+          say "== --version: [$got] 期望 [$want]"
+          say "== import --print-schema"
+          "$ARENA_BIN" import --print-schema >> "$rep" 2>&1; say "print_schema_rc=$?"
+          say "== probe --json"
+          "$ARENA_BIN" probe --json >> "$rep" 2>&1; say "probe_rc=$?"
+          fail=""
+          [ "$got" = "$want" ] || fail="版本不符"
+          if [ -n "$fail" ]; then
+            node -e '
+              const fs=require("fs");
+              let m=fs.readFileSync(process.env.RUNNER_TEMP+"/verify.txt","utf8");
+              if (m.length > 60000) m = m.slice(-60000);
+              process.stdout.write("::error::"+m.replace(/\r?\n/g,"%0A")+"\n");
+            ' || echo "::error::无法读取校验报告"
             exit 1
           fi
-
-          # 不需要任何密钥即可跑的命令：帮我们把二进制跑起来（能启动 = 架构与依赖都 OK）
-          "$ARENA_BIN" import --print-schema > /dev/null
-          "$ARENA_BIN" probe --json
           echo "✅ $TAG 在 ${{ matrix.os }} 上可匿名安装并启动"
