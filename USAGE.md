@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/QuietSugar/arena-config/master/scri
 - 装到 `~/bin/arena`（跨沙箱快照保留），自动完成 sha256 校验
 - 本仓库为**公开仓**，匿名下载即可；若你 fork 成了私有部署，给脚本一个有读权限的
   token（`export GITHUB_TOKEN=<有读权限的 token>`）即可
-- 指定版本：`ARENA_VERSION=v0.1.5`；指定目录：`ARENA_INSTALL_DIR=...`
+- 指定版本：`ARENA_VERSION=v0.2.0`；指定目录：`ARENA_INSTALL_DIR=...`
 - 无 Release 时（开发期）：克隆仓库后 `go build -o bin/arena ./cmd/arena`
 
 ## 2. 第一次使用
@@ -67,13 +67,13 @@ arena server doctor            # 中转机只读诊断（需 server.json 配 dia
 就直接报错退出（退出码 1），不会落盘半套环境。报错会逐条指出字段与改法：
 
 ```
-[FAIL] secrets.json 含当前 schema 不认识的字段（本工具不兼容旧格式，也不做自动改写）：
+[FAIL] json 含当前 schema 不认识的字段（本工具不兼容旧格式，也不做自动改写）：
   tooling.sync_alias —— 不是当前 schema 的字段；单目标化后别名固定为 target，删掉这一行即可
   wstunnel —— 不是当前 schema 的字段；wss/443 主通道已移除，整段删掉即可
 ```
 
 需要的自由备注可以放进顶层 `"annotations": { ... }`（无任何语义，工具不读）。
-确实要临时放行（例如 JSON 还有别的工具在用）时：`ARENA_IMPORT_STRICT=0 arena import ...`，
+确实要临时放行（例如 JSON 还有别的工具在用）时：`ARENA_IMPORT_STRICT=0 arena import-client ...`，
 它会先打一行 WARN 说明放宽了校验——这只是逃生门，不是默认行为。
 
 常见改法：
@@ -165,13 +165,13 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 
 - 中转机是 TRANSIT ONLY：只让流量经 `ssh <目标别名>` 穿过，不登录、不探测、不在上面排查。
 - `arena sync` 写远端走 rsync/脚本上传，**不要**用 ssh 重定向写文件（嵌套引号必翻车）。
-- 机密只走 `secrets.json` → `arena import` 一条路；怀疑泄漏立刻 `arena scan` 并见
+- 机密只走 `server.json` / `client.json` → `arena import-server` / `import-client` 一条路；怀疑泄漏立刻 `arena scan` 并见
   [docs/secrets-handling.md](docs/secrets-handling.md)。
 
 ## 5. 其他场景
 
-- **换 secrets.json（轮换密钥/换环境）**：直接重新 `arena import`，幂等覆盖派生文件。
-- **known_hosts 里多出几条非 ed25519 的条目**：正常，不是指纹变了。secrets.json 只钉扎
+- **换 json（轮换密钥/换环境）**：直接重新 `arena import-server` / `import-client`，幂等覆盖派生文件。
+- **known_hosts 里多出几条非 ed25519 的条目**：正常，不是指纹变了。json 只钉扎
   ed25519 一把；若你环境的 ssh 配置启用了 `UpdateHostKeys`，连接成功后 OpenSSH 会让服务端
   用已信任的密钥跨签证明其他类型密钥（ecdsa/rsa 等）再学入文件。严格校验仍锚在钉扎的
   ed25519 上，学入的条目删不得也用不着 `ssh-keygen -R`。
@@ -183,7 +183,7 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
   唯一会长期增长的是 authorized_keys 里的**死环境陈旧公钥**——那是凭证卫生问题
   而非磁盘问题：退役某个环境时，由目标机管理员手工删掉对应公钥行，
   工具和 agent 都不要代劳（除非管理员明确要求）。
-- **想知道 JSON 各字段含义**：`arena import --print-schema`。
+- **想知道 JSON 各字段含义**：`arena import-client --print-schema` / `arena import-server --print-schema`。
 - **离线/内网环境**：本工具假定 GitHub 可达（下载二进制与 Release 更新）；不具备时
   改为在联网机器构建好二进制后拷贝进来。
 - **开发/贡献**：见 [AGENTS.md](AGENTS.md)；产品能力介绍见 [README.md](README.md)。
