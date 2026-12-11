@@ -28,33 +28,37 @@ import (
 	"github.com/QuietSugar/arena-config/internal/secrets"
 )
 
-const schemaDoc = `secrets.json 结构（arena-secrets/1）
+const schemaDoc = `secrets.json 结构（arena-secrets/1，单目标）
 
 {
   "schema": "arena-secrets/1",
   "ssh_keys":  [ { "name": "id_ed25519", "kind": "private|public",
-                  "mode": "600", "data_b64": "<base64>" } ],
+                   "mode": "600", "data_b64": "<base64>" } ],
   "hosts": {
-    "target":  { "alias", "hostname", "port", "user", "host_key_alias", "lan_ip", "key" },
-    "transit": { "alias", "host", "user", "key" },
-    "github":  { "alias", "ssh_host", "port", "user", "key", "clone_url" }
+    "target":  { "hostname", "port", "user", "key" },          // 必填
+    "transit": { "host", "user", "key" },                       // 必填
+    "github":  { "ssh_host", "port", "user", "key", "clone_url" } // 可选
   },
-  "host_keys": [ { "alias", "key_type", "key_b64", "fingerprint" } ],
-  "tooling": {
-    "secret_patterns":     [ "<ERE>", ... ],
-    "expected_pubkey":     "<base64 of ed25519 public key blob>",
-    "default_remote_root": "/path/on/target"
+  "host_keys": [ { "alias": "target|transit|github", "key_type", "key_b64",
+                   "fingerprint", "hostname"?, "port"? } ],
+  "tooling": {                                                   // 整块可选
+    "default_remote_root": "/tmp/arena",   // 省略即 /tmp/arena
+    "secret_patterns":     [ "<ERE>", ... ], // 省略时由 transit 地址推导
+    "expected_pubkey":     "<base64>",      // 可选，bootstrap 用来校验私钥
+    "sync_alias":          "<已废弃，忽略>"
   }
 }
 
-编码规则：
+规则：
+  * 别名固定：target / transit / github，JSON 里不再提供 alias
+  * "单目标"= 同一时刻只连一个；换机器改 hosts.target / host_keys / tunnel.env 后重新导入
+  * hosts.github 整块缺省 = 不配置 deploy key（导入会提示"需要时补上"）
+  * host_keys[].hostname/port 仅对 alias=target 生效：同机多隧道时给另一台目标机钉扎指纹
   * 含换行 / 需要字节精确的内容（私钥、公钥、主机公钥）→ base64，放 data_b64 / key_b64
-  * 标量（IP、域名、端口、用户名、路径）→ 明文
-  * fingerprint 是主机公钥的 SHA256 指纹，仅用于*校验*；
-    生成 known_hosts 必须用 key_b64（指纹是单向哈希，无法反推出公钥）
+  * 标量（IP、域名、端口、用户名）→ 明文；fingerprint 仅用于校验，不能反推公钥
+  * 未知字段（profile / generated / _warning / github_api 等）被静默忽略
 
-⚠️ base64 不是加密，只保证字节精确。整个 JSON 是明文，泄漏即全部泄漏。
-历史 JSON 里的 wstunnel 字段已随主通道移除，会被静默忽略。`
+⚠️ base64 不是加密，只保证字节精确。整个 JSON 是明文，泄漏即全部泄漏。`
 
 func runImport(args []string) int {
 	var fromJSON, repoRoot string
@@ -131,7 +135,7 @@ func runImport(args []string) int {
 	}
 
 	// 2) ssh config
-	cfg, err := render(sshConfigTmpl, sshConfigSubs(s, sshDir))
+	cfg, err := renderIf(sshConfigTmpl, "GITHUB", s.HasGithub(), sshConfigSubs(s, sshDir))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] 渲染 ssh config：%v\n", err)
 		return 1
@@ -157,12 +161,7 @@ func runImport(args []string) int {
 	mustMkdirAll(secDir, 0o700)
 	write600(filepath.Join(secDir, "secrets.json"), string(data))
 	write600(filepath.Join(secDir, "env.sh"), envSh(s, repoRoot))
-	var patterns []string
-	for _, p := range s.Tooling.SecretPatterns {
-		if p != "" {
-			patterns = append(patterns, p)
-		}
-	}
+	patterns := s.DerivedSecretPatterns()
 	write600(filepath.Join(secDir, "secret-patterns"),
 		"# 由 arena import 生成 —— 每行一个 ERE，供 hooks/pre-commit 与 arena scan 读取\n"+strings.Join(patterns, "\n")+"\n")
 	ok("写入 ~/.arena-secrets/（secrets.json / env.sh / secret-patterns）")
@@ -208,7 +207,12 @@ func runImport(args []string) int {
 	}
 
 	fmt.Println()
-	fmt.Println("✅ 导入完成。目标机：ssh " + s.Hosts.Target.Alias)
+	fmt.Println("✅ 导入完成。目标机：ssh " + secrets.TargetAlias)
+	if !s.HasGithub() {
+		fmt.Println("   ℹ️ 未提供 hosts.github：跳过 GitHub deploy key 与 origin 重建。")
+		fmt.Println("      需要 git push / arena bootstrap 自动重建 origin 时，请补上 hosts.github 再运行 arena import。")
+	}
+	fmt.Println("   默认远端同步路径：" + s.Tooling.DefaultRemoteRoot + "（arena sync 省略路径时使用；也可每次显式指定）")
 	if root != "" {
 		fmt.Println("   环境规则：" + filepath.Join(root, "AGENTS.local.md") + "（含真实主机信息，已被 gitignore）")
 	}
@@ -255,25 +259,38 @@ func readSecrets(fromJSON string, fromStdin bool) ([]byte, error) {
 }
 
 func sshConfigSubs(s *secrets.Secrets, sshDir string) []kv {
-	t, tr, gh := s.Hosts.Target, s.Hosts.Transit, s.Hosts.Github
-	return []kv{
+	t, tr := s.Hosts.Target, s.Hosts.Transit
+	subs := []kv{
 		{"SSH_DIR", sshDir},
-		{"TARGET_ALIAS", t.Alias},
+		{"TARGET_ALIAS", secrets.TargetAlias},
 		{"TARGET_HOSTNAME", t.Hostname},
 		{"TARGET_PORT", itoa(t.Port)},
 		{"TARGET_USER", t.User},
-		{"TARGET_HOST_KEY_ALIAS", orDefault(t.HostKeyAlias, t.Hostname)},
+		{"TARGET_HOST_KEY_ALIAS", s.TargetKeyAlias()},
 		{"TARGET_KEY", t.Key},
-		{"TRANSIT_ALIAS", tr.Alias},
+		{"TRANSIT_ALIAS", secrets.TransitAlias},
 		{"TRANSIT_HOST", tr.Host},
 		{"TRANSIT_USER", tr.User},
 		{"TRANSIT_KEY", tr.Key},
-		{"GITHUB_ALIAS", gh.Alias},
-		{"GITHUB_SSH_HOST", gh.SSHHost},
-		{"GITHUB_PORT", itoa(gh.Port)},
-		{"GITHUB_USER", gh.User},
-		{"GITHUB_KEY", gh.Key},
 	}
+	if g := s.Hosts.Github; g != nil {
+		subs = append(subs,
+			kv{"GITHUB_ALIAS", secrets.GithubAlias},
+			kv{"GITHUB_SSH_HOST", g.SSHHost},
+			kv{"GITHUB_PORT", itoa(g.Port)},
+			kv{"GITHUB_USER", g.User},
+			kv{"GITHUB_KEY", g.Key},
+		)
+	}
+	return subs
+}
+
+// bracketHost 生成 host_key_alias / known_hosts 里的主机名：22 端口省略端口号。
+func bracketHost(host string, port int) string {
+	if port == 22 {
+		return host
+	}
+	return "[" + host + "]:" + itoa(port)
 }
 
 func agentsLocalSubs(s *secrets.Secrets, sshDir string) []kv {
@@ -281,23 +298,25 @@ func agentsLocalSubs(s *secrets.Secrets, sshDir string) []kv {
 	if base == "." || base == "/" || base == "" {
 		base = "sync"
 	}
-	subs := append(sshConfigSubs(s, sshDir),
-		kv{"TARGET_LAN_IP", orDefault(s.Hosts.Target.LANIP, "-")},
-		kv{"DEFAULT_REMOTE_ROOT", orDefault(s.Tooling.DefaultRemoteRoot, "-")},
+	return append(sshConfigSubs(s, sshDir),
+		kv{"DEFAULT_REMOTE_ROOT", s.Tooling.DefaultRemoteRoot},
 		kv{"SYNC_BASENAME", base},
 	)
-	return subs
 }
 
 func envSh(s *secrets.Secrets, repoRoot string) string {
 	lines := []string{
 		"# 由 arena import 生成 —— 供 shell 里 source",
-		"export ARENA_TARGET_ALIAS=" + bashQuote(s.Hosts.Target.Alias),
+		"export ARENA_TARGET_ALIAS=" + bashQuote(secrets.TargetAlias),
 		"export ARENA_TRANSIT_HOST=" + bashQuote(s.Hosts.Transit.Host),
-		"export DCUPSYNC_HOST=" + bashQuote(s.Hosts.Target.Alias),
+		"export DCUPSYNC_HOST=" + bashQuote(secrets.TargetAlias),
 		"export ARENA_DEFAULT_REMOTE_ROOT=" + bashQuote(s.Tooling.DefaultRemoteRoot),
-		"export ARENA_ORIGIN_URL=" + bashQuote(s.Hosts.Github.CloneURL),
-		"export ARENA_EXPECTED_PUBKEY=" + bashQuote(s.Tooling.ExpectedPubkey),
+	}
+	if g := s.Hosts.Github; g != nil {
+		lines = append(lines, "export ARENA_ORIGIN_URL="+bashQuote(g.CloneURL))
+	}
+	if exp := s.Tooling.ExpectedPubkey; exp != "" {
+		lines = append(lines, "export ARENA_EXPECTED_PUBKEY="+bashQuote(exp))
 	}
 	if root := resolveRepoRoot(repoRoot); root != "" {
 		lines = append(lines, "export ARENA_REPO_ROOT="+bashQuote(root))

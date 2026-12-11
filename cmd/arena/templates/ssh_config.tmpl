@@ -1,5 +1,5 @@
-# 由 scripts/arena-import.sh 从 secrets.json 渲染生成 —— 不要直接改这个文件。
-# 要改配置请改 templates/ssh_config.tmpl，然后重新运行 arena-import.sh。
+# 由 arena import 从 secrets.json 渲染生成 —— 不要直接改这个文件。
+# 要改配置请改 cmd/arena/templates/ssh_config.tmpl，然后重新运行 arena import。
 #
 # 占位符全部来自 secrets.json，仓库里不含任何真实主机信息。
 
@@ -37,6 +37,9 @@ Host {{TRANSIT_ALIAS}}
     SessionType none
 
 # ===== 代码托管（Deploy Key，走 443）=====
+# —— 以下 GitHub 块仅在 secrets.json 提供 hosts.github 时渲染。
+#    未提供时整块删除，导入会提示"需要 git 时请补上"。
+{{GITHUB_START}}
 Host {{GITHUB_ALIAS}}
     HostName {{GITHUB_SSH_HOST}}
     Port {{GITHUB_PORT}}
@@ -44,3 +47,4 @@ Host {{GITHUB_ALIAS}}
     IdentityFile {{SSH_DIR}}/{{GITHUB_KEY}}
     IdentitiesOnly yes
     StrictHostKeyChecking yes
+{{GITHUB_END}}

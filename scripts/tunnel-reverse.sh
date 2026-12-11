@@ -13,14 +13,22 @@
 # 一台机器要开多条隧道（如另一台机器占了 2222）：用环境变量覆盖即可，互不干扰：
 #   REMOTE_PORT=2223 bash tunnel-reverse.sh start
 #
-# 配置项均可环境变量覆盖：
-#   B_USER / B_HOST      中转机登录（默认 root@<占位，请按实际改或传环境变量>）
+# 配置项均可环境变量覆盖。真实值建议放同目录（或 $ARENA_TUNNEL_ENV 指向）的 tunnel.env，
+# 由私有仓维护；本脚本本身不含任何真实主机信息（公开仓）。
+#   B_USER / B_HOST      中转机登录（默认 root@<中转机>）
 #   REMOTE_PORT          中转机环回端口（默认 2222；同机多隧道必须错开）
-#   LOCAL_TARGET         本机被转发目标（默认 localhost:22）
+#   LOCAL_TARGET         被转发目标（默认 localhost:22；目标在局域网时填 <局域网IP>:22）
 #   PIDFILE / LOGFILE    状态与日志路径（默认按 REMOTE_PORT 区分）
 #
 # 退出码：0 = 成功（含幂等命中）；1 = 失败（起不来/状态异常）；2 = 用法错误。
 set -u
+
+# 先读环境文件再套默认值：文件中显式给出的值优先，未给出的仍走默认。
+TUNNEL_ENV="${ARENA_TUNNEL_ENV:-$(dirname "$0")/tunnel.env}"
+if [ -f "$TUNNEL_ENV" ]; then
+  # shellcheck disable=SC1090
+  . "$TUNNEL_ENV"
+fi
 
 B_USER="${B_USER:-root}"
 B_HOST="${B_HOST:-<中转机>}"

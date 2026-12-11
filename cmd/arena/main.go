@@ -39,6 +39,7 @@ var commands = []subcommand{
 	{"bootstrap", "环境自检与自动修复（git 配置/权限/自更新/工具/连通），支持 --json", runBootstrap},
 	{"scan", "泄露审计：工作区 + 全历史 + 不可达对象 + 文件名 + 元数据，支持 --json 与 --remote", runScan},
 	{"sync", "代码同步：pull/push/diff/status/run/ssh（rsync over ssh，远端路径可省略）", runSync},
+	{"env", "环境概况：别名/默认同步路径/是否配了 GitHub（不输出任何机密内容），支持 --json", runEnv},
 }
 
 func main() {

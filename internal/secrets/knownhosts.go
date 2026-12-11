@@ -18,23 +18,27 @@ type Entry struct {
 }
 
 // BuildEntries 把 host_keys 按三个固定别名映射成 known_hosts 行名，
-// 并校验 fingerprint（若提供）。lookup 规则与原 arena-import.sh 一致：
-//   - target 用 host_key_alias；未给则 hostname（22 端口）或 [hostname]:port
+// 并校验 fingerprint（若提供）。lookup 规则：
+//   - target 用 [hostname]:port（22 端口时省略端口）；单条 host_key 可显式写 hostname/port
+//     覆盖 hosts.target（同机多隧道时给另一台目标机钉扎指纹）
 //   - transit 用 host
-//   - github 用 [ssh_host]:port
+//   - github 用 [ssh_host]:port（未配置 github 时忽略该条）
 func (s *Secrets) BuildEntries() ([]Entry, error) {
 	var out []Entry
 	seen := map[string]bool{}
 	for _, hk := range s.HostKeys {
 		var name string
 		switch hk.Alias {
-		case s.Hosts.Target.Alias:
-			name = lookupTargetName(s.Hosts.Target)
-		case s.Hosts.Transit.Alias:
+		case TargetAlias:
+			name = s.TargetKeyAlias()
+		case TransitAlias:
 			name = s.Hosts.Transit.Host
-		case s.Hosts.Github.Alias:
-			name = bracketName(s.Hosts.Github.SSHHost, s.Hosts.Github.Port)
-		default:
+		case GithubAlias:
+			if g := s.Hosts.Github; g != nil {
+				name = BracketName(g.SSHHost, g.Port)
+			}
+		}
+		if name == "" {
 			continue
 		}
 		if err := checkFingerprint(hk); err != nil {
@@ -47,20 +51,6 @@ func (s *Secrets) BuildEntries() ([]Entry, error) {
 		out = append(out, Entry{Name: name, KeyType: hk.KeyType, KeyB64: hk.KeyB64})
 	}
 	return out, nil
-}
-
-func lookupTargetName(t TargetHost) string {
-	if t.HostKeyAlias != "" {
-		return t.HostKeyAlias
-	}
-	return bracketName(t.Hostname, t.Port)
-}
-
-func bracketName(host string, port int) string {
-	if port == 22 {
-		return host
-	}
-	return fmt.Sprintf("[%s]:%d", host, port)
 }
 
 // FingerprintOf 计算 key_b64 的 SHA256 指纹（与 ssh-keygen -lf 输出的 SHA256: 形态一致）。

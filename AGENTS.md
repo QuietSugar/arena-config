@@ -105,6 +105,19 @@ arena check                                      # 3. 确认连通
 `StrictHostKeyChecking yes` 一直开着。指纹变了 = 要么对方重装，要么有人在中间。
 **停下，报告，等用户决定。** 不要 `-o StrictHostKeyChecking=no`，不要删 known_hosts。
 
+### ③½ 单目标模型与私密数据放置
+
+- **同一时刻只连一个目标机**：ssh 别名固定为 `target`/`transit`（GitHub 可选），secrets.json 不写 alias。
+  **"单目标"不意味着目标机同一台**：换机器 = 改 secrets.json 的 `hosts.target`/`host_keys`
+  与 `tunnel.env` 的 `LOCAL_TARGET`/`REMOTE_PORT`，然后重新 `arena import`。
+  同一隧道入口也允许换机器：`host_keys` 里对 `alias=target` 显式写 `hostname`/`port` 即可。
+- **公开仓只放模板**；真实值放**私有仓** `…/data/config/arena/`：`secrets.json`、`tunnel.env`、`notes.md`。
+- `tunnel-reverse.sh` 会自动 source 同目录 `tunnel.env`（值不在公开仓）。
+- `arena sync` 省略远端路径时落 `/tmp/arena`（故意选 /tmp，防止 `--delete` 误伤真实目录）。
+- `arena env` 用于向 agent 交付"非机密概况"（别名/默认路径/有无 GitHub），不输出私钥与 PAT。
+- **本节规则属例外保护**：`target`/`transit` 这类固定别名与 `default_remote_root=/tmp/arena` 是"非机密常量"，
+  可写入公开仓；但真实主机地址、密钥、`tunnel.env` 内容一律只在私有仓。
+
 ### ④ 代码同步用 arena sync，不要用 ssh 写文件
 
 ```bash

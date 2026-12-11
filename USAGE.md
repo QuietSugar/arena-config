@@ -35,7 +35,13 @@ curl -fsSL https://raw.githubusercontent.com/QuietSugar/arena-config/master/scri
 
 ```bash
 arena import --from-json /path/to/secrets.json   # 或：cat secrets.json | arena import --from-stdin
+arena env                                        # 环境概况（不输出任何机密内容）
 ```
+
+> 单目标模型：别名固定为 `target` / `transit`，指的是"同一时刻只连一个目标机"——
+> **目标机本身可以换**：改 secrets.json 的 `hosts.target`/`host_keys` 与 `tunnel.env`，重新导入即可。
+> `hosts.github` 是**可选块**（不提供时导入会提示"需要 git 时请补上"）；
+> sync 省略远端路径时默认落到 `/tmp/arena`（安全默认）。
 
 导入会做：写密钥（含配对校验）→ 渲染 ssh 配置 → 生成哈希 known_hosts →
 写派生配置 → 启用 pre-commit 钩子 → 自安装到 `~/bin`。
@@ -76,8 +82,9 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 | 要做什么 | 命令 |
 |---|---|
 | 目标机通不通 | `arena check [--json]` |
+| 环境概况（无需保密） | `arena env [--json]` |
 | 沙箱被回收后恢复 | [先恢复 arena 自身执行位](#快照恢复急救)，再运行 `arena bootstrap` |
-| 把远端代码拉下来 | `arena sync pull [远端路径]`（省略路径用导入时配置的默认根） |
+| 把远端代码拉下来 | `arena sync pull [远端路径]`（省略路径默认 `/tmp/arena`） |
 | 看 push 会改什么 | `arena sync diff [远端路径]`（**push 前必看**） |
 | 推回去 | `arena sync push [远端路径]` |
 | 在远端跑本地脚本 | `arena sync run ./script.sh [参数...]`（免引号地狱，推荐） |
@@ -107,7 +114,7 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 
 | ssh 报错 | 含义 | 给谁修 |
 |---|---|---|
-| `banner exchange` 超时 / `kex_exchange_identification` / `Connection closed` | 反向隧道断了 | 内网机器执行 `bash scripts/tunnel-reverse.sh start`（仓库内，含 status/stop/自动保活；无仓库时用原始命令 `ssh -R 2222:localhost:22 root@<中转机>`，确切值见 `AGENTS.local.md`） |
+| `banner exchange` 超时 / `kex_exchange_identification` / `Connection closed` | 反向隧道断了 | 内网机器执行 `bash scripts/tunnel-reverse.sh start`（真实值自动读同目录 `tunnel.env`，模板在私有仓；也可 `ARENA_TUNNEL_ENV=...` 指定） |
 | `channel 0: open failed: connect failed: Connection refused` | 同上，反向隧道没在监听 | 同上：`bash scripts/tunnel-reverse.sh start` |
 | `Permission denied (publickey)` | 通道通，认证失败 | 查私钥是否完整 / 服务端 authorized_keys |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 | **停下来问目标机管理员**（可能重装，也可能被中间人），绝不 `ssh-keygen -R` |

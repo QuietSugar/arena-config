@@ -15,12 +15,11 @@ func validJSON(t *testing.T) string {
 	    {"name": "id_ed25519.pub", "kind": "public", "mode": "644", "data_b64": "c3NoLWVkMjU1MTkgQUFBQQ=="}
 	  ],
 	  "hosts": {
-	    "target":  {"alias": "vm", "hostname": "127.0.0.1", "port": 2222, "user": "dev", "key": "id_ed25519"},
-	    "transit": {"alias": "transit", "host": "203.0.113.10", "user": "root", "key": "id_ed25519"},
-	    "github":  {"alias": "github", "ssh_host": "ssh.github.com", "port": 443, "user": "git", "key": "id_ed25519"}
+	    "target":  {"hostname": "127.0.0.1", "port": 2222, "user": "dev", "key": "id_ed25519"},
+	    "transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"}
 	  },
 	  "host_keys": [
-	    {"alias": "vm", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+	    {"alias": "target", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
 	  ],
 	  "tooling": {"secret_patterns": ["x"], "default_remote_root": "/tmp/x"}
 	}`
@@ -31,18 +30,24 @@ func TestParseValid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("合法 JSON 应通过：%v", err)
 	}
-	if s.Hosts.Target.Alias != "vm" || s.Hosts.Target.Port != 2222 {
+	if s.Hosts.Target.Hostname != "127.0.0.1" || s.Hosts.Target.Port != 2222 {
 		t.Errorf("target 解析不对：%+v", s.Hosts.Target)
+	}
+	if s.HasGithub() {
+		t.Error("未提供 hosts.github 时应视为没有 git 远程")
+	}
+	if s.Tooling.DefaultRemoteRoot != "/tmp/x" {
+		t.Errorf("显式 default_remote_root 应被保留，实际 %q", s.Tooling.DefaultRemoteRoot)
 	}
 }
 
 func TestParseRejects(t *testing.T) {
 	cases := map[string]string{
-		"schema 缺失":      strings.Replace(validJSON(t), `"schema": "arena-secrets/1"`, `"schema": ""`, 1),
-		"schema 版本旧":     strings.Replace(validJSON(t), `"arena-secrets/1"`, `"arena-secrets/0"`, 1),
-		"无 ssh_keys":     strings.Replace(validJSON(t), `"ssh_keys"`, `"nope_keys"`, 1),
-		"target 无 alias": strings.Replace(validJSON(t), `"alias": "vm"`, `"alias": ""`, 1),
-		"端口为 0":          strings.Replace(validJSON(t), `"port": 2222`, `"port": 0`, 1),
+		"schema 缺失":     strings.Replace(validJSON(t), `"schema": "arena-secrets/1"`, `"schema": ""`, 1),
+		"schema 版本旧":    strings.Replace(validJSON(t), `"arena-secrets/1"`, `"arena-secrets/0"`, 1),
+		"无 ssh_keys":    strings.Replace(validJSON(t), `"ssh_keys"`, `"nope_keys"`, 1),
+		"target 无 user": strings.Replace(validJSON(t), `"user": "dev"`, `"user": ""`, 1),
+		"端口为 0":         strings.Replace(validJSON(t), `"port": 2222`, `"port": 0`, 1),
 	}
 	for name, js := range cases {
 		if _, err := Parse([]byte(js)); err == nil {
@@ -72,7 +77,7 @@ func TestBuildEntriesLookupRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// target 无 host_key_alias → [hostname]:port
+	// target → [hostname]:port
 	entries, err := s.BuildEntries()
 	if err != nil {
 		t.Fatal(err)
@@ -80,17 +85,15 @@ func TestBuildEntriesLookupRules(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name != "[127.0.0.1]:2222" {
 		t.Errorf("target 行名不对：%+v", entries)
 	}
-	// host_key_alias 优先
-	s.Hosts.Target.HostKeyAlias = "my-alias"
-	entries, _ = s.BuildEntries()
-	if entries[0].Name != "my-alias" {
-		t.Errorf("host_key_alias 应优先：%+v", entries[0])
-	}
-	// github → [ssh_host]:port；transit → host
-	s.Hosts.Target.HostKeyAlias = ""
+	// transit → host；github → [ssh_host]:port（仅当配置了 github）
 	s.HostKeys = append(s.HostKeys,
 		HostKey{Alias: "transit", KeyType: "ssh-ed25519", KeyB64: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="},
 		HostKey{Alias: "github", KeyType: "ssh-ed25519", KeyB64: "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="})
+	entries, _ = s.BuildEntries()
+	if len(entries) != 2 {
+		t.Errorf("未配置 github 时应忽略 github 主机公钥，实际：%+v", entries)
+	}
+	s.Hosts.Github = &GithubHost{SSHHost: "ssh.github.com", Port: 443, User: "git", Key: "id_ed25519"}
 	entries, _ = s.BuildEntries()
 	names := map[string]bool{}
 	for _, e := range entries {
@@ -106,10 +109,10 @@ func TestBuildEntriesLookupRules(t *testing.T) {
 func TestFingerprintMismatch(t *testing.T) {
 	js := strings.Replace(validJSON(t),
 		`"host_keys": [
-	    {"alias": "vm", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
+	    {"alias": "target", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}
 	  ]`,
 		`"host_keys": [
-	    {"alias": "vm", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "fingerprint": "SHA256:wrongwrongwrong"}
+	    {"alias": "target", "key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=", "fingerprint": "SHA256:wrongwrongwrong"}
 	  ]`, 1)
 	s, err := Parse([]byte(js))
 	if err != nil {
@@ -134,5 +137,52 @@ func TestHashNameVector(t *testing.T) {
 	want := "|1|nsOb6QmX5LHSZCdzRPbqyHGH2HA=|mr3xdIyGkIDtTDrjYDG+iegdQPk="
 	if got != want {
 		t.Errorf("HashName 向量不符：\n got %s\nwant %s", got, want)
+	}
+}
+
+func TestDerivedSecretPatterns(t *testing.T) {
+	s, err := Parse([]byte(validJSON(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Tooling.SecretPatterns = nil
+	got := s.DerivedSecretPatterns()
+	if len(got) != 1 || got[0] != "203\\.0\\.113\\.10" {
+		t.Errorf("应从 transit.host 推导模式串，实际：%v", got)
+	}
+	s.Tooling.SecretPatterns = []string{"explicit", "explicit"}
+	if got := s.DerivedSecretPatterns(); len(got) != 1 || got[0] != "explicit" {
+		t.Errorf("显式模式串应优先并去重，实际：%v", got)
+	}
+}
+
+func TestParseGithubOptional(t *testing.T) {
+	js := strings.Replace(validJSON(t), `"github":  {`, `"github":  {`, 1)
+	g := `,
+	    "github":  {"ssh_host": "ssh.github.com", "port": 443, "user": "git", "key": "id_ed25519"}`
+	js = strings.Replace(js, `"transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"}`,
+		`"transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"}`+g, 1)
+	s, err := Parse([]byte(js))
+	if err != nil {
+		t.Fatalf("含 github 的 JSON 应通过：%v", err)
+	}
+	if !s.HasGithub() || s.Hosts.Github.Port != 443 {
+		t.Errorf("github 块解析不对：%+v", s.Hosts.Github)
+	}
+	// github 块存在但缺字段 → 报错（不是静默跳过）
+	bad := strings.Replace(js, `"port": 443`, `"port": 0`, 1)
+	if _, err := Parse([]byte(bad)); err == nil {
+		t.Error("github 块存在但端口为 0 应报错")
+	}
+}
+
+func TestDefaultRemoteRootFallback(t *testing.T) {
+	js := strings.Replace(validJSON(t), `"tooling": {"secret_patterns": ["x"], "default_remote_root": "/tmp/x"}`, `"tooling": {}`, 1)
+	s, err := Parse([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Tooling.DefaultRemoteRoot != DefaultRemoteRoot {
+		t.Errorf("缺省时应用 %s，实际 %q", DefaultRemoteRoot, s.Tooling.DefaultRemoteRoot)
 	}
 }

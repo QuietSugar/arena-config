@@ -1,5 +1,3 @@
-// Package secrets —— secrets.json（arena-secrets/1）的解析与校验。
-// 仓库与二进制里都不含机密；本包只处理运行时传入的明文 JSON。
 package secrets
 
 import (
@@ -11,6 +9,9 @@ import (
 )
 
 // Secrets 是 secrets.json 的根结构。wstunnel 字段已随主通道移除，旧 JSON 里的该字段被忽略。
+//
+// 单目标化（v2）：别名固定为 target / transit / github，不再从 JSON 读取；
+// hosts.github 整块可选（不提供即没有 git 远程）；tooling 整块可选。
 type Secrets struct {
 	Schema   string    `json:"schema"`
 	SSHKeys  []SSHKey  `json:"ssh_keys"`
@@ -18,6 +19,17 @@ type Secrets struct {
 	HostKeys []HostKey `json:"host_keys"`
 	Tooling  Tooling   `json:"tooling"`
 }
+
+// 固定别名（单目标）：ssh config 里 Host 行的名字，也是 host_keys 的 alias 取值。
+const (
+	TargetAlias  = "target"
+	TransitAlias = "transit"
+	GithubAlias  = "github"
+)
+
+// DefaultRemoteRoot 是 arena sync 省略远端路径时的默认值。
+// 特意放在 /tmp 下：即使带了 --delete 也只影响这份临时目录，不会误伤真实工作目录。
+const DefaultRemoteRoot = "/tmp/arena"
 
 type SSHKey struct {
 	Name    string `json:"name"`
@@ -29,28 +41,23 @@ type SSHKey struct {
 type Hosts struct {
 	Target  TargetHost  `json:"target"`
 	Transit TransitHost `json:"transit"`
-	Github  GithubHost  `json:"github"`
+	Github  *GithubHost `json:"github,omitempty"` // 可选：nil 表示不配置 GitHub deploy key
 }
 
 type TargetHost struct {
-	Alias        string `json:"alias"`
-	Hostname     string `json:"hostname"`
-	Port         int    `json:"port"`
-	User         string `json:"user"`
-	HostKeyAlias string `json:"host_key_alias"`
-	LANIP        string `json:"lan_ip"`
-	Key          string `json:"key"`
+	Hostname string `json:"hostname"` // 反向隧道入口（通常是 127.0.0.1）
+	Port     int    `json:"port"`
+	User     string `json:"user"`
+	Key      string `json:"key"`
 }
 
 type TransitHost struct {
-	Alias string `json:"alias"`
-	Host  string `json:"host"`
-	User  string `json:"user"`
-	Key   string `json:"key"`
+	Host string `json:"host"`
+	User string `json:"user"`
+	Key  string `json:"key"`
 }
 
 type GithubHost struct {
-	Alias    string `json:"alias"`
 	SSHHost  string `json:"ssh_host"`
 	Port     int    `json:"port"`
 	User     string `json:"user"`
@@ -59,22 +66,33 @@ type GithubHost struct {
 }
 
 type HostKey struct {
-	Alias       string `json:"alias"`
+	Alias       string `json:"alias"` // target | transit | github
 	KeyType     string `json:"key_type"`
 	KeyB64      string `json:"key_b64"`
 	Fingerprint string `json:"fingerprint"` // 仅校验用；可为空
+	// Hostname / Port 仅对 alias=target 生效：显式覆盖 hosts.target 的入口地址，
+	// 用于同机多隧道（不同 REMOTE_PORT 指向不同机器）时各自钉扎指纹。
+	Hostname string `json:"hostname,omitempty"`
+	Port     int    `json:"port,omitempty"`
 }
 
+// Tooling 是可选的派生配置；整块缺省时由 hosts 推导。
 type Tooling struct {
-	SecretPatterns    []string `json:"secret_patterns"`
-	ExpectedPubkey    string   `json:"expected_pubkey"`
-	DefaultRemoteRoot string   `json:"default_remote_root"`
-	SyncAlias         string   `json:"sync_alias"`
+	// SecretPatterns 显式模式串（ERE）；缺省时由 hosts 里的 IP/域名自动推导。
+	SecretPatterns []string `json:"secret_patterns,omitempty"`
+	// DefaultRemoteRoot 缺省时用 DefaultRemoteRoot（/tmp/arena）。路径每次也可在命令行指定。
+	DefaultRemoteRoot string `json:"default_remote_root,omitempty"`
+	// ExpectedPubkey 可选：若给出，bootstrap 会校验私钥推导出的公钥与之相符。
+	// 缺省时 bootstrap 退回"私钥可解析"检查（导入时的私钥↔.pub 配对校验仍然生效）。
+	ExpectedPubkey string `json:"expected_pubkey,omitempty"`
+	// SyncAlias 已随单目标化移除，保留字段仅为兼容旧 JSON（会被忽略）。
+	SyncAlias string `json:"sync_alias,omitempty"`
 }
 
 var schemaRe = regexp.MustCompile(`^arena-secrets/\d+$`)
 
 // Parse 解析并校验 secrets.json；返回的 Secrets 可直接用于后续派生。
+// 未知字段（profile / generated / _warning / github_api 等）被静默忽略。
 func Parse(data []byte) (*Secrets, error) {
 	var s Secrets
 	if err := json.Unmarshal(data, &s); err != nil {
@@ -91,21 +109,103 @@ func Parse(data []byte) (*Secrets, error) {
 	}
 	t := s.Hosts.Target
 	for _, kv := range []struct{ name, val string }{
-		{"hosts.target.alias", t.Alias}, {"hosts.target.hostname", t.Hostname},
-		{"hosts.target.user", t.User}, {"hosts.target.key", t.Key},
-		{"hosts.transit.alias", s.Hosts.Transit.Alias}, {"hosts.transit.host", s.Hosts.Transit.Host},
+		{"hosts.target.hostname", t.Hostname}, {"hosts.target.user", t.User},
+		{"hosts.target.key", t.Key},
+		{"hosts.transit.host", s.Hosts.Transit.Host},
 		{"hosts.transit.user", s.Hosts.Transit.User}, {"hosts.transit.key", s.Hosts.Transit.Key},
-		{"hosts.github.alias", s.Hosts.Github.Alias}, {"hosts.github.ssh_host", s.Hosts.Github.SSHHost},
-		{"hosts.github.user", s.Hosts.Github.User}, {"hosts.github.key", s.Hosts.Github.Key},
 	} {
 		if kv.val == "" {
 			return nil, fmt.Errorf("缺少必需字段：%s", kv.name)
 		}
 	}
-	if t.Port == 0 || s.Hosts.Github.Port == 0 {
-		return nil, fmt.Errorf("缺少必需字段：hosts.*.port")
+	if t.Port == 0 {
+		return nil, fmt.Errorf("缺少必需字段：hosts.target.port")
+	}
+	if g := s.Hosts.Github; g != nil {
+		for _, kv := range []struct{ name, val string }{
+			{"hosts.github.ssh_host", g.SSHHost}, {"hosts.github.user", g.User},
+			{"hosts.github.key", g.Key},
+		} {
+			if kv.val == "" {
+				return nil, fmt.Errorf("缺少必需字段：%s", kv.name)
+			}
+		}
+		if g.Port == 0 {
+			return nil, fmt.Errorf("缺少必需字段：hosts.github.port")
+		}
+	}
+	if s.Tooling.DefaultRemoteRoot == "" {
+		s.Tooling.DefaultRemoteRoot = DefaultRemoteRoot
 	}
 	return &s, nil
+}
+
+// TargetKeyAlias 返回 target 主机公钥对应的 known_hosts 主机名：
+// 优先用 host_keys 里显式给出的 hostname/port（同机多隧道时钉扎另一台机器），
+// 否则用 hosts.target。ssh config 的 HostKeyAlias 与 known_hosts 行名都取自这里。
+func (s *Secrets) TargetKeyAlias() string {
+	t := s.Hosts.Target
+	host, port := t.Hostname, t.Port
+	for _, hk := range s.HostKeys {
+		if hk.Alias != TargetAlias {
+			continue
+		}
+		if hk.Hostname != "" {
+			host = hk.Hostname
+		}
+		if hk.Port != 0 {
+			port = hk.Port
+		}
+		break
+	}
+	return BracketName(host, port)
+}
+
+// BracketName 生成 ssh 的 host 标识：22 端口省略端口号，否则 [host]:port。
+func BracketName(host string, port int) string {
+	if port == 22 {
+		return host
+	}
+	return fmt.Sprintf("[%s]:%d", host, port)
+}
+
+// HasGithub 报告是否配置了 GitHub deploy key。
+func (s *Secrets) HasGithub() bool { return s.Hosts.Github != nil }
+
+// DerivedSecretPatterns 返回用于 pre-commit / arena scan 的模式串：
+// 显式给出的优先；否则从 hosts 里的地址自动推导（regexp.QuoteMeta 转义）。
+func (s *Secrets) DerivedSecretPatterns() []string {
+	var out []string
+	for _, p := range s.Tooling.SecretPatterns {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) > 0 {
+		return dedupe(out)
+	}
+	add := func(v string) {
+		if v != "" {
+			out = append(out, regexp.QuoteMeta(v))
+		}
+	}
+	add(s.Hosts.Transit.Host)
+	if g := s.Hosts.Github; g != nil {
+		add(g.SSHHost)
+	}
+	return dedupe(out)
+}
+
+func dedupe(in []string) []string {
+	seen := map[string]bool{}
+	out := in[:0]
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // Decode 解码 base64 内容（字节精确）。

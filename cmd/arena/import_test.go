@@ -32,8 +32,32 @@ func TestEmbeddedTemplatesRenderClean(t *testing.T) {
 		{"GITHUB_SSH_HOST", "ssh.github.com"}, {"GITHUB_PORT", "443"}, {"GITHUB_USER", "git"},
 		{"GITHUB_KEY", "github_deploy"},
 	}
-	if _, err := render(sshConfigTmpl, subs); err != nil {
-		t.Errorf("ssh_config.tmpl 渲染失败：%v", err)
+	if _, err := renderIf(sshConfigTmpl, "GITHUB", true, subs); err != nil {
+		t.Errorf("ssh_config.tmpl（含 github）渲染失败：%v", err)
+	}
+	if _, err := renderIf(sshConfigTmpl, "GITHUB", false, subs); err != nil {
+		t.Errorf("ssh_config.tmpl（无 github）渲染失败：%v", err)
+	}
+}
+
+func TestRenderIfDropsBlock(t *testing.T) {
+	tmpl := "a\n{{X_START}}\nkeep {{K}}\n{{X_END}}\nb\n"
+	with, err := renderIf(tmpl, "X", true, []kv{{"K", "v"}})
+	if err != nil || !strings.Contains(with, "keep v") {
+		t.Errorf("保留块渲染失败：%q %v", with, err)
+	}
+	without, err := renderIf(tmpl, "X", false, []kv{{"K", "v"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(without, "keep") || strings.Contains(without, "START") {
+		t.Errorf("可选块应整块删除：%q", without)
+	}
+	if !strings.Contains(without, "a\n") || !strings.Contains(without, "b\n") {
+		t.Errorf("块外内容应保留：%q", without)
+	}
+	if _, err := renderIf("no markers", "X", true, nil); err == nil {
+		t.Error("缺标记应报错")
 	}
 }
 

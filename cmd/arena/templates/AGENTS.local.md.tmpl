@@ -7,10 +7,12 @@
 
 | 角色 | 值 |
 |---|---|
-| 目标机别名 | `{{TARGET_ALIAS}}` |
-| 目标机 | `{{TARGET_USER}}@{{TARGET_HOSTNAME}}:{{TARGET_PORT}}`，内网 `{{TARGET_LAN_IP}}` |
+| 目标机别名 | `{{TARGET_ALIAS}}`（固定别名；"单目标"= 同一时刻只连一个，机器本身可换） |
+| 目标机 | `{{TARGET_USER}}@{{TARGET_HOSTNAME}}:{{TARGET_PORT}}` |
 | 中转机 | `{{TRANSIT_HOST}}`（用户 `{{TRANSIT_USER}}`） |
-| 默认远端工作目录 | `{{DEFAULT_REMOTE_ROOT}}` |
+| 默认远端同步路径 | `{{DEFAULT_REMOTE_ROOT}}`（安全默认，缺省只在命令行指定时才碰真实目录） |
+
+> 上表用 `{{...}}` 占位过的值由 secrets.json 渲染。**本文件不要读给第三方、不要贴进对话**。
 
 ## ① 中转机规则
 
@@ -29,7 +31,7 @@
 
 | ssh 报错 | 含义 | 给用户的话 |
 |---|---|---|
-| `banner exchange` 超时 / `kex_exchange_identification` | HTTPS 反向隧道断了 | 请在内网机器执行：`bash scripts/tunnel-reverse.sh start`（仓库内脚本，幂等、可 status/stop；无仓库时手动：`ssh -R 2222:localhost:22 {{TRANSIT_USER}}@{{TRANSIT_HOST}}`） |
+| `banner exchange` 超时 / `kex_exchange_identification` | 反向隧道断了 | 请在内网机器执行：`bash scripts/tunnel-reverse.sh start`（真实值在私有仓 `data/config/arena/tunnel.env`；无脚本时手动 `ssh -R 2222:localhost:22 {{TRANSIT_USER}}@{{TRANSIT_HOST}}`） |
 | `channel 0: open failed: connect failed: Connection refused` | 跳板转发生效，但目标端口没在听 | 同上，反向隧道没起 |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 | **停下来问用户**，绝不执行 `ssh-keygen -R` |
 
@@ -37,7 +39,7 @@
 
 ## ③ 主机指纹
 
-`known_hosts` 由 `arena-import.sh` 从 secrets.json 里的主机公钥生成（哈希主机名），
+`known_hosts` 由 `arena import` 从 secrets.json 里的主机公钥生成（哈希主机名），
 因此 `StrictHostKeyChecking yes` 是开着的。指纹变了 = 要么机器重装，要么有人在中间。
 
 **停下，报告，等用户决定。** 不要 `-o StrictHostKeyChecking=no`，不要删 known_hosts 重来。
@@ -47,13 +49,26 @@
 用 `arena sync`（pull → 本地改 → diff → push），**不要**用 ssh 往远端写文件
 （嵌套引号会被两层 shell 各解析一次）。详见 `docs/file-sync-workflow.md`。
 
-默认远端路径：`{{DEFAULT_REMOTE_ROOT}}`，本地镜像：`~/sync/{{SYNC_BASENAME}}/`。
+远端路径**建议每次都显式传**；省略时才会落到安全默认 `{{DEFAULT_REMOTE_ROOT}}`，
+本地镜像为 `~/sync/{{SYNC_BASENAME}}/`。
 
 ## ⑤ 永远不要提交私密信息
 
-本仓库是**公开仓**。`{{TRANSIT_HOST}}`、内网段、路径前缀、任何密钥
-都不得进入提交。提交前钩子会检查；模式串来自
-`~/.arena-secrets/secret-patterns`（由 secrets.json 生成）。
+本仓库是**公开仓**：真实主机、密钥、路径前缀不得进入提交。
+私密数据统一放私有仓 `data/config/arena/`（见其 README）。
+提交前钩子会检查；模式串来自 `~/.arena-secrets/secret-patterns`（由 secrets.json 推导/给出）。
 
 万一误提交：**视为已泄露**，先轮换密钥与路径前缀（见 `docs/secrets-handling.md`），
 再处理仓库。删分支不等于删数据。
+
+## ⑥ GitHub deploy key（可选）
+
+若 secrets.json 提供了 `hosts.github`，`~/.ssh/config` 里会多一个 git 远程别名，
+`ARENA_ORIGIN_URL` 也会写入 env.sh（供 bootstrap 重建 origin）。
+**没有提供时**：`git push` 需自行配置远程，`arena bootstrap` 不会自动重建 origin。
+用 `arena env` 可查看"当前是否有 GitHub 配置"，它只输出布尔值/别名，不输出密钥。
+
+## ⑦ 只看概况：arena env
+
+需要知道"连哪、默认同步到哪、有没有 GitHub"时运行 `arena env [--json]`，
+它**不输出**私钥、主机公钥原文与任何 PAT。

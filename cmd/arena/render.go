@@ -22,6 +22,51 @@ var leftoverRe = regexp.MustCompile(`\{\{(\w+)\}\}`)
 
 type kv struct{ k, v string }
 
+// renderIf 渲染"可选块"：区块以 "{{KEY_START}}" 与 "{{KEY_END}}" 标记（各自成行），
+// 整块保留或整块删除，随后再按 subs 替换其余占位符。用于 hosts.github 这类可选主机。
+func renderIf(tmpl, key string, keep bool, subs []kv) (string, error) {
+	startMark := "{{" + key + "_START}}"
+	endMark := "{{" + key + "_END}}"
+	if !strings.Contains(tmpl, startMark) || !strings.Contains(tmpl, endMark) {
+		return "", fmt.Errorf("模板缺少可选块标记 %s / %s", startMark, endMark)
+	}
+	// 先整行摘除纯标记行（比较时用哨兵，因为标记随后会被占位符替换掉），
+	// 同时用哨兵行记下区间的起止位置。
+	startSentinel := "\x00" + key + "_START"
+	endSentinel := "\x00" + key + "_END"
+	isMarkLine := func(line, mark, sentinel string) bool {
+		return strings.TrimSpace(strings.ReplaceAll(line, mark, sentinel)) == sentinel
+	}
+	var kept strings.Builder
+	for _, line := range strings.SplitAfter(tmpl, "\n") {
+		switch {
+		case isMarkLine(line, startMark, startSentinel):
+			kept.WriteString(startSentinel + "\n")
+		case isMarkLine(line, endMark, endSentinel):
+			kept.WriteString(endSentinel + "\n")
+		default:
+			kept.WriteString(line)
+		}
+	}
+	tmpl = kept.String()
+
+	var out strings.Builder
+	inBlock := false
+	for _, line := range strings.SplitAfter(tmpl, "\n") {
+		switch strings.TrimSuffix(line, "\n") {
+		case startSentinel:
+			inBlock = true
+		case endSentinel:
+			inBlock = false
+		default:
+			if !inBlock || keep {
+				out.WriteString(line)
+			}
+		}
+	}
+	return render(out.String(), subs)
+}
+
 // render 按序替换 {{KEY}}；有剩余占位符即报错，防止半成品配置被使用。
 func render(tmpl string, subs []kv) (string, error) {
 	out := tmpl

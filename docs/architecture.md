@@ -1,6 +1,7 @@
 # 架构：怎么从沙箱到达 NAT 后面的机器
 
-> 本文不含任何真实地址。实际值在 `AGENTS.local.md`（由 `arena import` 渲染）与 `secrets.json` 里。
+> 本文不含任何真实地址。实际值在 `AGENTS.local.md`（由 `arena import` 渲染）与
+> `secrets.json` / `tunnel.env` 里；后两者建议放在**私有仓**（本仓是公开仓，只放模板）。
 
 ## 1. 约束与设计
 
@@ -38,12 +39,17 @@ ssh -R 2222:localhost:22 root@<中转机>
 含义：**目标机的 22 端口**被映射到**中转机的 127.0.0.1:2222**。
 注意方向 —— 是目标机连出去，所以不需要中转机主动访问目标机，NAT 不是问题。
 
-断线后需要重建。仓库自带守护脚本（目标机上运行，幂等、可 status/stop、
-PID 复用免疫、同机多隧道按端口区分）：
+断线后需要重建。仓库自带守护脚本（幂等、可 status/stop、PID 复用免疫、
+同机多隧道按端口区分）。真实值（中转机地址、端口、真实目标）放私有仓的 `tunnel.env`，
+脚本启动时自动读取同目录的 `tunnel.env`：
 
 ```bash
 bash scripts/tunnel-reverse.sh start
+# 或显式指定：ARENA_TUNNEL_ENV=/path/to/tunnel.env bash scripts/tunnel-reverse.sh start
 ```
+
+目标在局域网另一台机器上时，**脚本跑在能连到它的机器上**，`LOCAL_TARGET=<局域网IP>:22`；
+沙箱侧仍访问 `127.0.0.1:<REMOTE_PORT>`，不同目标用不同端口。
 
 没有克隆仓库时，手动命令见 `AGENTS.local.md` 排障表。
 
@@ -57,12 +63,16 @@ bash scripts/tunnel-reverse.sh start
 ssh config 里一个 `ProxyJump` 就完事：
 
 ```
-Host <目标别名>
+Host target
     HostName 127.0.0.1
     Port 2222
-    ProxyJump <中转机别名>
+    ProxyJump transit
     ...
 ```
+
+单目标模型下别名固定为 `target` / `transit`（GitHub 可选），secrets.json 不再提供 alias。
+这里的"单目标"指**同一时刻只有一个目标机**，不是说目标机永远是同一台：
+换机器时改 `hosts.target`、对应的 `host_keys` 与 `tunnel.env`，重新 `arena import` 即可。
 
 ssh 先连中转机，**在中转机上**再连 `127.0.0.1:2222`（反向隧道入口），
 最终落到目标机 sshd。沙箱侧零额外安装。
