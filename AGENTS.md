@@ -93,7 +93,7 @@ arena check                                      # 3. 确认连通
 
 | ssh 报错 | 含义 |
 |---|---|
-| `banner exchange` 超时 / `kex_exchange_identification` | HTTPS 反向隧道断了，需要用户在内网机器重建（`ssh -R 2222:localhost:22 root@<中转机>`） |
+| `banner exchange` 超时 / `kex_exchange_identification` | 反向隧道断了，需要用户在内网机器重建（`ssh -R <hosts.target.port>:localhost:22 root@<中转机>` —— **端口必须取配置里的实际值**，不是固定 2222） |
 | `channel 0: open failed: connect failed: Connection refused` | 同上，反向隧道没在监听 |
 | `Permission denied (publickey)` | 隧道通了，是认证问题（查私钥 / authorized_keys） |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 → **停下问用户**，绝不 `ssh-keygen -R` |

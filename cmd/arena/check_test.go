@@ -37,6 +37,38 @@ func TestClassifyTransitInterpolated(t *testing.T) {
 	}
 }
 
+// 回归：target 端口不是 2222 时，建议里的 -R 端口必须跟着变，
+// 否则照抄会开到错端口、照样连不上。
+func TestTunnelAdviceUsesConfiguredPort(t *testing.T) {
+	_, advice := classifyWith("kex_exchange_identification: Connection closed by remote host",
+		settings{transit: "203.0.113.10", targetPort: 2224})
+	if !strings.Contains(advice, "-R 2224:localhost:22") {
+		t.Errorf("建议里应使用配置端口 2224，实际：%s", advice)
+	}
+	if strings.Contains(advice, "-R 2222:") {
+		t.Errorf("不应再出现写死的 2222，实际：%s", advice)
+	}
+}
+
+// 端口读不到时给通用说法，不猜具体数字。
+func TestTunnelAdviceWithoutPortIsGeneric(t *testing.T) {
+	_, advice := classifyWith("banner exchange timeout", settings{transit: "203.0.113.10"})
+	if strings.Contains(advice, "2222") {
+		t.Errorf("端口未知时不应写死端口，实际：%s", advice)
+	}
+	if !strings.Contains(advice, "<中转机监听端口>") {
+		t.Errorf("端口未知时应给占位说法，实际：%s", advice)
+	}
+}
+
+// 其他分类不应被端口改动影响。
+func TestClassifyNonTunnelUnaffectedByPort(t *testing.T) {
+	cat, advice := classifyWith("Permission denied (publickey)", settings{transit: "203.0.113.10", targetPort: 2224})
+	if cat != "auth" || strings.Contains(advice, "-R ") {
+		t.Errorf("认证失败不该出现隧道建议：%s / %s", cat, advice)
+	}
+}
+
 func TestParseExports(t *testing.T) {
 	txt := "# 注释\n" +
 		"export ARENA_TARGET_ALIAS='my-target'\n" +

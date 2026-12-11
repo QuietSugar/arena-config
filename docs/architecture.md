@@ -33,7 +33,7 @@
 目标机执行一次（长期挂着）：
 
 ```
-ssh -R 2222:localhost:22 root@<中转机>
+ssh -R <hosts.target.port>:localhost:22 root@<中转机>
 ```
 
 含义：**目标机的 22 端口**被映射到**中转机的 127.0.0.1:2222**。
@@ -111,7 +111,8 @@ ssh 先连中转机，**在中转机上**再连 `127.0.0.1:2222`（反向隧道�
 
 1. **中转机**：只需能 SSH（22）登录 + 运行上面的反向隧道命令；无部署
 2. **目标机**：`ssh-keygen` 生成密钥（或沿用），把公钥加入 `authorized_keys`；
-   起反向隧道 `ssh -R 2222:localhost:22 root@<中转机>`
+   起反向隧道 `ssh -R <hosts.target.port>:localhost:22 root@<中转机>`
+   （示例里常用 2222，但**以 secrets.json 的 `hosts.target.port` 为准**）
 3. **收集主机公钥**：从每台机器的 `/etc/ssh/ssh_host_ed25519_key.pub` 拿到公钥本身
    （不要用指纹 —— 指纹无法反推公钥）
 4. **写 `secrets.json`**：密钥、主机、主机公钥、模式串
