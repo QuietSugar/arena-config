@@ -21,7 +21,7 @@
 
 5. 等 Actions 跑完后验证（**别只信 Release 页面**——资产齐全不等于用户装得上；
    `release.yml` 构建完会用 `workflow_call` 直接调 `release-smoke.yml`，
-   在 ubuntu 与 macOS 的干净 runner 上真的装一次；也可手动：
+   在 ubuntu 的干净 runner 上真的装一次；也可手动：
    `gh workflow run release-smoke.yml -f tag=v0.1.5`）：
    - Release 页面资产齐全：`arena_0.1.4_{linux,darwin}_{amd64,arm64}.tar.gz` + `checksums.txt`
    - 匿名走一遍真实安装路径（装到临时目录，别覆盖 `~/bin/arena`）：
@@ -52,4 +52,11 @@
 workflow**（GitHub 的老限制）。所以冒烟由 `release.yml` 末尾的 `smoke` job 直接
 `workflow_call` 调用；`release-smoke.yml` 里保留 `release: published` 只是兜底
 （将来若换成别的身份发布，仍会自动跑）。发完版先看 `release` 这个 run 里有没有
-`smoke / install (macos-latest)`，别只看 Release 页面。
+`smoke / install (ubuntu-latest)`，别只看 Release 页面。
+
+## 平台范围
+
+目前只支持 **Linux（amd64/arm64）**。macOS 保留构建产物与安装脚本的兼容性，但不作为
+目标平台：CI 只在每周定时/手动时跑一次 macOS 测试，发布冒烟也只验 Linux
+（GitHub 的 macos-latest runner 常抢不到机器，会白等十几分钟）。Windows 暂不支持，
+`TODO.md` 里挂着，等有真实需求再说。

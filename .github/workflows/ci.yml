@@ -4,13 +4,30 @@ on:
   pull_request:
   push:
     branches: [master]
+  # macOS 不是当前目标平台，只在每周定时（和手动）时顺手看一眼有没有坏，
+  # 不占 PR 的等待时间。
+  schedule:
+    - cron: "30 18 * * 0"
+  workflow_dispatch:
 
 jobs:
   test:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, macos-latest]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+
+  # 非目标平台：GitHub 的 macos-latest 经常抢不到机器（not acquired by Runner of
+  # type hosted），曾让 PR 白等十几分钟并卡住合并。所以只在定时/手动时跑，不参与 PR 判定。
+  # 真要用 macOS 时，把这里改回 matrix 或本地跑 `go test ./...` 即可。
+  test-macos:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -31,8 +48,9 @@ jobs:
       - name: 变量名边界（macOS 的 /bin/sh 是 bash 3.2，按字节解析变量名）
         run: |
           # $tag（...  里的全角括号会被并进变量名 → set -u 下 "tag?: unbound variable"，
-          # GNU/Linux 上侥幸通过、macOS 上必炸（v0.1.4 就是这样发出去的）。
-          # 一律写 ${tag}。这里把它变成门禁。
+          # 多字节字符紧跟变量名在 bash 3.2（macOS 的 /bin/sh）上会被并进变量名，
+          # v0.1.4 就是这样发出去、在 macOS 上装不上的。这类问题在 Linux 上不报错，
+          # 只能靠门禁兜住。一律写 ${tag}。
           bad=0
           for f in scripts/*.sh hooks/pre-commit; do
             # 只看非注释行里的 $VAR 紧跟非 ASCII 字符
