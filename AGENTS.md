@@ -47,8 +47,9 @@
 
 | 路径 | 职责 |
 |---|---|
-| `scripts/arena-import.sh` | **主入口**：`secrets.json` → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`。幂等，`--print-schema` 打印 JSON 结构说明 |
-| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 |
+| `scripts/install-arena.sh` | **冷启动入口**：从 GitHub Release 下载 `arena` 二进制并做 sha256 校验，装到 `~/bin` |
+| `scripts/tunnel-reverse.sh` | **内网侧**（目标机所在内网机器上跑）：建立/守护 `ssh -R` 反向隧道，自动读同目录 `tunnel.env` |
+| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 / `env` 环境概况。`import` 是**主入口**：`secrets.json` → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`。幂等，`--print-schema` 打印 JSON 结构说明 |
 | `internal/secrets/` | secrets.json 的解析校验、密钥配对、known_hosts 哈希（HMAC-SHA1，与 ssh-keygen -H 逐字节一致） |
 | `arena scan` | **泄露审计**：工作区 + git 全历史 + 不可达对象 + 敏感文件名 + 提交元数据（`--remote` 顺带查远端） |
 | `hooks/pre-commit` | 提交前拦截机密（敏感文件名 + 通用特征 + 本环境专属模式） |
@@ -143,11 +144,11 @@ arena sync push  <远端路径>
 没有构建步骤。改动脚本后的验证方式（按顺序）：
 
 ```bash
-# 1. 语法检查（bash 部分）
-for f in scripts/*.sh arena sync hooks/pre-commit; do bash -n "$f"; done
+# 1. 语法检查（仅剩的 shell 文件）
+for f in scripts/*.sh hooks/pre-commit; do bash -n "$f"; done
 
 # 1b. Go 部分：格式 / 静态检查 / 单测 / 构建
-gofmt -l ./cmd                       # 无输出 = 格式 OK
+gofmt -l ./cmd ./internal            # 无输出 = 格式 OK
 go vet ./... && go test ./...
 go build -o bin/arena ./cmd/arena    # bin/ 已被 gitignore
 

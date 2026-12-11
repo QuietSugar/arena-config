@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 通用机密特征（公开、与具体环境无关；与 hooks/pre-commit 保持一致）。
@@ -25,8 +27,10 @@ const genericPat = `BEGIN (RSA |OPENSSH |EC |DSA |PGP )?PRIVATE KEY|ssh-ed25519 
 	`-----BEGIN CERTIFICATE-----|` +
 	`(PASSWORD|PASSWD|SECRET|TOKEN|APIKEY|API_KEY)[[:space:]]*=[[:space:]]*[A-Za-z0-9]{8,}`
 
-// 规则文件自身含模式串：工作区扫描时对它们只用本环境专属模式（避免自己撞自己）。
+// 规则文件自身含模式串：工作区扫描时对它们只用本环境专属模式（避免自己撞自己）；
+// 没有本环境专属模式时**整文件跳过**（与 hooks/pre-commit 的 `[ -n "$pat" ] || continue` 同口径）。
 // 全历史扫描则直接排除它们在所有提交里的 blob（与 bash 版同口径，注释见下）。
+// scripts/secret-scan.sh 是历史遗留路径，已不在工作区，保留只为豁免旧提交里的 blob。
 var ruleFiles = []string{"hooks/pre-commit", "scripts/secret-scan.sh", "cmd/arena/scan.go"}
 
 type finding struct {
@@ -55,6 +59,7 @@ func runScan(args []string) int {
 		case "-h", "--help":
 			fmt.Println("用法：arena scan [--json] [--remote]")
 			fmt.Println("泄露审计：工作区 + 全历史 + 不可达对象 + 文件名 + 元数据。退出码：0 无问题 / 1 有问题 / 2 用法错误。")
+			fmt.Println("元数据阈值：提交者比作者晚 >24h 才报（amend/rebase 属正常）；环境变量 ARENA_SCAN_METADATA_SKEW_HOURS 可调。")
 			return 0
 		default:
 			fmt.Fprintf(os.Stderr, "scan：未知参数 %s\n", a)
@@ -126,7 +131,10 @@ func runScan(args []string) int {
 			continue // 不存在 / 空 / 二进制（等价 grep -Iq . 的过滤）
 		}
 		pat := combined
-		if isRuleFile(f) && localOnly != nil {
+		if isRuleFile(f) {
+			// 规则文件里的模式串本身必然命中通用特征；只用本环境专属模式。
+			// 一份都没有时 pat 为 nil → 下面 continue 跳过该文件（不是漏检：
+			// 未导入环境时 SECRET_PAT 之外本就没有可查的东西，钩子也是这么做的）。
 			pat = localOnly
 		}
 		if pat == nil {
@@ -145,6 +153,8 @@ func runScan(args []string) int {
 	if !jsonOut {
 		fmt.Println("== 3. 全历史对象扫描 ==")
 	}
+	// rev-list --all 覆盖 refs/heads/*、refs/tags/*、refs/remotes/* 与 HEAD：
+	// 也就是说 fetch 到本地的远端分支同样在审计范围内（--remote 会先 fetch）。
 	skipBlobs := map[string]bool{}
 	for _, c := range gitLines(root, "rev-list", "--all") {
 		for _, pf := range ruleFiles {
@@ -164,19 +174,13 @@ func runScan(args []string) int {
 			continue
 		}
 		total++
-		if out, err := runGit(root, "cat-file", "-p", sha); err == nil {
-			if m := matchSample(combined, []byte(out)); m != "" {
-				where := ""
-				if wl, err := runGit(root, "log", "--all", "--oneline", "--find-object="+sha); err == nil {
-					wl = strings.TrimSpace(wl)
-					if i := strings.Index(wl, "\n"); i >= 0 {
-						wl = wl[:i]
-					}
-					where = wl
-				}
-				bad("历史对象", sha[:12], "含机密特征（"+where+"）")
-				hHit++
-			}
+		out, err := runGit(root, "cat-file", "-p", sha)
+		if err != nil {
+			continue
+		}
+		if m := matchSample(combined, []byte(out)); m != "" {
+			bad("历史对象", sha[:12], "含机密特征（"+blobLocation(root, sha)+"）")
+			hHit++
 		}
 	}
 	if hHit == 0 && !jsonOut {
@@ -238,16 +242,41 @@ func runScan(args []string) int {
 	if !jsonOut {
 		fmt.Println("== 6. 提交元数据 ==")
 	}
-	mHit := 0
+	// 降噪：amend / rebase / cherry-pick 都会让提交者时间晚于作者时间，
+	// 这是日常操作，不是"有人改过历史想掩盖什么"。只在差距异常大（默认 >24h，
+	// 可用 ARENA_SCAN_METADATA_SKEW_HOURS 覆盖）时才当作可疑并计入问题。
+	// 顺序反转（提交者早于作者）仍一律报：正常工具链不会产生这种时间。
+	skewLimit := metadataSkewLimit()
+	suspicious, skewed := 0, 0
 	for _, line := range gitLines(root, "log", "--all", "--format=%h|%ad|%cd", "--date=iso-strict") {
 		parts := strings.SplitN(line, "|", 3)
-		if len(parts) == 3 && parts[1] != parts[2] {
-			bad("元数据", parts[0], "作者时间与提交者时间不一致（可能改过历史）")
-			mHit++
+		if len(parts) != 3 {
+			continue
+		}
+		ad, aerr := time.Parse(time.RFC3339, parts[1])
+		cd, cerr := time.Parse(time.RFC3339, parts[2])
+		if aerr != nil || cerr != nil {
+			continue // 时间格式不可解析时不做判断，宁漏不误报
+		}
+		d := cd.Sub(ad)
+		switch {
+		case d < 0:
+			bad("元数据", parts[0], "提交者时间早于作者时间（正常工具链不会产生，可能被手工改写）")
+			suspicious++
+		case d > skewLimit:
+			bad("元数据", parts[0], fmt.Sprintf("提交时间比作者时间晚 %s（超过 %s 阈值，可能是历史重写）",
+				humanDuration(d), humanDuration(skewLimit)))
+			suspicious++
+		case d > 0:
+			skewed++
 		}
 	}
-	if mHit == 0 && !jsonOut {
-		okMsg("时间一致，未见重写痕迹")
+	if suspicious == 0 && !jsonOut {
+		if skewed > 0 {
+			okMsg(fmt.Sprintf("%d 个提交的提交者时间晚于作者时间（amend/rebase 的正常痕迹，未超阈值）", skewed))
+		} else {
+			okMsg("时间一致，未见重写痕迹")
+		}
 	}
 	if c, err := runGit(root, "log", "-1", "--format=%an <%ae>"); err == nil {
 		res.Committer = strings.TrimSpace(c)
@@ -272,6 +301,8 @@ func runScan(args []string) int {
 				res.RemoteRefs = append(res.RemoteRefs, b)
 				info(fmt.Sprintf("%s（本地领先 %s 个提交）", b, strings.TrimSpace(ahead)))
 			}
+			// 注：fetch 下来的远端分支会以 refs/remotes/* 存在，而第 3 节的 rev-list --all
+			// 本身就覆盖它们 —— 所以"别人推上来的东西"在上面已经被审过了，这里不必重扫。
 		}
 	}
 
@@ -290,6 +321,44 @@ func runScan(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// metadataSkewLimit 返回元数据检查的时间差阈值（默认 24h）。
+func metadataSkewLimit() time.Duration {
+	const def = 24 * time.Hour
+	v := strings.TrimSpace(os.Getenv("ARENA_SCAN_METADATA_SKEW_HOURS"))
+	if v == "" {
+		return def
+	}
+	h, err := strconv.ParseFloat(v, 64)
+	if err != nil || h <= 0 {
+		return def
+	}
+	return time.Duration(h * float64(time.Hour))
+}
+
+// humanDuration 只用于提示语：粗到小时/天，避免 "23h59m59.99s" 这种噪音。
+func humanDuration(d time.Duration) string {
+	if d >= 48*time.Hour {
+		return fmt.Sprintf("%.0f 天", d.Hours()/24)
+	}
+	if d >= time.Hour {
+		return fmt.Sprintf("%.0f 小时", d.Hours())
+	}
+	return fmt.Sprintf("%.0f 分钟", d.Minutes())
+}
+
+// blobLocation 找一个 blob 最早出现在哪条提交里，供报错定位（找不到就返回空串）。
+func blobLocation(root, sha string) string {
+	wl, err := runGit(root, "log", "--all", "--oneline", "--find-object="+sha)
+	if err != nil {
+		return ""
+	}
+	wl = strings.TrimSpace(wl)
+	if i := strings.Index(wl, "\n"); i >= 0 {
+		wl = wl[:i]
+	}
+	return wl
 }
 
 func loadLocalPatterns() []string {

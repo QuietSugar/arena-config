@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/QuietSugar/arena-config/master/scri
 - 装到 `~/bin/arena`（跨沙箱快照保留），自动完成 sha256 校验
 - 本仓库为**公开仓**，匿名下载即可；若你 fork 成了私有部署，给脚本一个有读权限的
   token（`export GITHUB_TOKEN=<有读权限的 token>`）即可
-- 指定版本：`ARENA_VERSION=v0.1.3`；指定目录：`ARENA_INSTALL_DIR=...`
+- 指定版本：`ARENA_VERSION=v0.1.4`；指定目录：`ARENA_INSTALL_DIR=...`
 - 无 Release 时（开发期）：克隆仓库后 `go build -o bin/arena ./cmd/arena`
 
 ## 2. 第一次使用
@@ -46,6 +46,32 @@ arena env                                        # 环境概况（不输出任�
 导入会做：写密钥（含配对校验）→ 渲染 ssh 配置 → 生成哈希 known_hosts →
 写派生配置 → 启用 pre-commit 钩子 → 自安装到 `~/bin`。
 在仓库目录里跑还会渲染出 `AGENTS.local.md`（环境专属规则）。
+
+### 从旧格式迁移（自定义 alias → 固定 target / transit / github）
+
+**本工具不兼容旧版 JSON，也不做自动改写**：导入采用**严格模式**——只要出现当前 schema
+不认识的字段（自定义别名、已退役的 `wstunnel` / `sync_alias`、拼错的字段名），
+就直接报错退出（退出码 1），不会落盘半套环境。报错会逐条指出字段与改法：
+
+```
+[FAIL] secrets.json 含当前 schema 不认识的字段（本工具不兼容旧格式，也不做自动改写）：
+  tooling.sync_alias —— 不是当前 schema 的字段；单目标化后别名固定为 target，删掉这一行即可
+  wstunnel —— 不是当前 schema 的字段；wss/443 主通道已移除，整段删掉即可
+```
+
+需要的自由备注可以放进顶层 `"annotations": { ... }`（无任何语义，工具不读）。
+确实要临时放行（例如 JSON 还有别的工具在用）时：`ARENA_IMPORT_STRICT=0 arena import ...`，
+它会先打一行 WARN 说明放宽了校验——这只是逃生门，不是默认行为。
+
+常见改法：
+
+| 旧写法 | 改成 | 说明 |
+|---|---|---|
+| `host_keys[].alias`: 自定义名（如 `my-vm`） | `"alias": "target"` | 别名只认 `target` / `transit` / `github` |
+| `hosts.target` / `host_keys` 里区分多台机器 | 目标机条目可加 `"hostname"` / `"port"` | 用它们指向另一台机器（同机多隧道时钉扎不同指纹） |
+| `hosts.<自定义>.key`: 不存在的密钥名 | 与本文件 `ssh_keys[].name` 完全一致 | 写错以前只会在 `ssh` 时报 `identity file not accessible` |
+
+改完重新 `arena import` 即可幂等覆盖。仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
 
 ```bash
 arena check     # 期望：[OK] 可达：<主机名> <用户>
@@ -90,7 +116,7 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 | 在远端跑本地脚本 | `arena sync run ./script.sh [参数...]`（免引号地狱，推荐） |
 | 远端执行一条命令 | `arena sync ssh '<命令>'` |
 | 两端文件对比 | `arena sync status [远端路径]` |
-| 提交/推送前审计 | `arena scan [--remote]`（工作区+全历史+悬空对象查机密） |
+| 提交/推送前审计 | `arena scan [--remote]`（工作区+全历史+悬空对象查机密；amend/rebase 过的历史不再误报） |
 | 看网络通不通外网 | `arena probe [--json]` |
 | 查看任何命令用法 | `arena <命令> --help` |
 

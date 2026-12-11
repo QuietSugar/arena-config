@@ -1,4 +1,4 @@
-// import —— 把一份 secrets.json 变成可用环境（Go 版，替代 scripts/arena-import.sh）。
+// import —— 把一份 secrets.json 变成可用环境（原 bash 版 scripts/arena-import.sh 已退役，功能并入本命令）。
 //
 // 职责与旧 bash 版一致：写密钥（带配对校验）、渲染 ssh config、生成 known_hosts
 // （主机名哈希）、env.sh / secret-patterns / AGENTS.local.md、启用 pre-commit 钩子、
@@ -50,13 +50,17 @@ const schemaDoc = `secrets.json 结构（arena-secrets/1，单目标）
 }
 
 规则：
-  * 别名固定：target / transit / github，JSON 里不再提供 alias
+  * 别名固定：target / transit / github —— host_keys[].alias 只能取这三个值，
+    自定义别名（旧格式）会被**明确拒绝**（不静默丢弃），报错里带改法
+  * hosts.*.key 会被校验：必须等于某个 ssh_keys[].name，否则导不进去
   * "单目标"= 同一时刻只连一个；换机器改 hosts.target / host_keys / tunnel.env 后重新导入
   * hosts.github 整块缺省 = 不配置 deploy key（导入会提示"需要时补上"）
   * host_keys[].hostname/port 仅对 alias=target 生效：同机多隧道时给另一台目标机钉扎指纹
   * 含换行 / 需要字节精确的内容（私钥、公钥、主机公钥）→ base64，放 data_b64 / key_b64
   * 标量（IP、域名、端口、用户名）→ 明文；fingerprint 仅用于校验，不能反推公钥
-  * 未知字段（profile / generated / _warning / github_api 等）被静默忽略
+  * **严格模式**：只接受上面这些字段。旧格式字段（wstunnel、sync_alias、自定义 alias）
+    会被明确拒绝并给出改法；注释性字段请统一放进顶层 "annotations": { ... }
+  * 逃生门：导出 ARENA_IMPORT_STRICT=0 可放宽为"忽略未知字段"（不推荐）
 
 ⚠️ base64 不是加密，只保证字节精确。整个 JSON 是明文，泄漏即全部泄漏。`
 
@@ -101,7 +105,7 @@ func runImport(args []string) int {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
 	}
-	s, err := secrets.Parse(data)
+	s, err := parseSecretsStrict(data)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
@@ -222,6 +226,17 @@ func runImport(args []string) int {
 		return runCheck(nil)
 	}
 	return 0
+}
+
+// parseSecretsStrict 默认走严格模式（不认识的字段=报错）。
+// 只有显式设置 ARENA_IMPORT_STRICT=0 才放宽 —— 那是给"JSON 里还有别的工具在用、
+// 暂时不能删字段"的协作场景留的逃生门，不作为默认行为。
+func parseSecretsStrict(data []byte) (*secrets.Secrets, error) {
+	if v := strings.TrimSpace(os.Getenv("ARENA_IMPORT_STRICT")); v == "0" {
+		mark(cWarn, "WARN", "ARENA_IMPORT_STRICT=0：忽略未知字段（默认是严格模式）")
+		return secrets.ParseLenient(data)
+	}
+	return secrets.Parse(data)
 }
 
 // readSecrets 按优先级取 JSON：--from-json > --from-stdin > $ARENA_SECRETS > 默认文件。

@@ -5,9 +5,10 @@
 - [ ] `arena import --merge`：把合并式安装（`Include` 拼回、冲突密钥 `.arena` 改名）做成一等能力，替代现在手工挪移-拼回流程
 - [ ] `arena sync` 原生 SFTP 实现：去掉 rsync 运行时依赖（rsync 参数语义见 docs/file-sync-workflow.md 第 2 节，移植时逐条对齐）
 - [ ] `arena scan` 机密熵值/相似度检测：补纯模式串匹配抓不住的漏
-- [ ] `arena scan` 元数据检查对 rebase 过敏：任何 rebase/amend 过的历史都会报"时间不一致"，考虑降噪（如仅当差异异常大时升级）
+- [x] `arena scan` 元数据检查对 rebase 过敏：改为**提交者比作者晚 >24h（`ARENA_SCAN_METADATA_SKEW_HOURS` 可调）才算问题**；amend/rebase 的正常偏差只提示不计入退出码；时间倒流仍一律报
 - [ ] 主通道（wss/443）若复活，分层诊断代码从 git 历史捞回（最后存在于 `cmd/target-check` @ 7e49aef 的父提交）
 - [ ] `arena update` 独立子命令（当前自我更新内嵌在 `arena bootstrap` 里）
+- [x] `bootstrap` 装 rsync 只认 apt-get（CI 含 macOS 的 `test (macos-latest)` 没走到这条，但真在 mac 上跑就必失败）：改为 Linux 自动挑 apt/dnf/yum/apk、macOS 走 brew，没有 sudo 时直接跑，包管理器缺失时给出可照做的安装命令（含单测）
 - [ ] Windows 构建：GoReleaser 加 `GOOS=windows`，install 脚本补 PowerShell 版
 - [ ] secrets.json 多 profile 支持（如 prod/staging 多环境一份 JSON 切换）
 - [ ] pre-commit 薄封装化：`arena scan --staged`（等 arena 二进制在各沙箱普及后再替换 bash 版钩子）

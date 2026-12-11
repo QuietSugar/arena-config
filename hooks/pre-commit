@@ -3,14 +3,14 @@
 #
 # 为什么需要它：公开仓一旦推出去，历史就撤不回来了。靠记性不够，靠钩子才可靠。
 #
-# 启用：git config core.hooksPath hooks   （scripts/arena-import.sh 会自动设置）
+# 启用：git config core.hooksPath hooks   （arena import / arena bootstrap 会自动设置）
 # 跳过：git commit --no-verify            （仅在确知自己在做什么时）
 #
 # 检查项：
 #   ① 敏感文件名（密钥、凭据、本环境的 secrets.json / AGENTS.local.md 等）
-#   ② 暂存内容里的通用机密特征（私钥头、各类 token、云凭据）
+#   ② 暂存内容里的通用机密特征（私钥头、各类 token、云凭据）—— 读 git show :文件，不看工作区
 #   ③ 暂存内容里的**本环境专属**特征 —— 模式串来自 ~/.arena-secrets/secret-patterns
-#      （由 arena-import.sh 从 secrets.json 生成；公开仓里不含任何真实主机信息）
+#      （由 arena import 从 secrets.json 生成；公开仓里不含任何真实主机信息）
 set -u
 
 PATTERNS_FILE="$HOME/.arena-secrets/secret-patterns"
@@ -49,10 +49,10 @@ if [ -r "$PATTERNS_FILE" ]; then
   [ -n "$local_pat" ] && SECRET_PAT="$SECRET_PAT|$local_pat"
 fi
 
+# 扫的是**暂存区内容**（git show :文件），不是工作区文件：
+# 只改工作区不暂存、或暂存后再把工作区改干净，都不该改变这次提交里到底有什么。
 hits=0
 while IFS= read -r f; do
-  [ -f "$f" ] || continue
-  grep -Iq . "$f" 2>/dev/null || continue      # 跳过二进制
   # 检查规则本身（本文件与 arena scan）里就有这些模式串，用通用模式会自己撞自己。
   # 但**仍要用本环境专属模式**扫它们 —— 有人往规则文件里贴真实 IP/域名，照样拦得住。
   case "$f" in
@@ -60,7 +60,10 @@ while IFS= read -r f; do
     *)                                  pat="$SECRET_PAT" ;;
   esac
   [ -n "$pat" ] || continue
-  m=$(grep -aoE "$pat" "$f" 2>/dev/null | sort -u | head -5)
+  blob=$(git show ":$f" 2>/dev/null) || continue   # 新增文件/子模块等取不到就跳过
+  [ -n "$blob" ] || continue
+  grep -Iq . <<< "$blob" || continue               # 跳过二进制
+  m=$(grep -aoE "$pat" <<< "$blob" | sort -u | head -5)
   if [ -n "$m" ]; then
     red "  ✗ $f 含机密特征："
     echo "$m" | sed 's/^/        /'
