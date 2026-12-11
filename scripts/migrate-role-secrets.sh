@@ -153,4 +153,4 @@ echo
 echo "完成。下一步："
 echo "  server 端：arena import-server --from-json $OUT/server.json"
 echo "  client 端：arena import-client --from-json $OUT/client.json"
-echo "旧文件未删除：$SRC（建议移到 ~/backups/）"
+echo "旧文件未删除：${SRC}（建议移到 ~/backups/）"

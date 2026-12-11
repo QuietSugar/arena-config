@@ -179,7 +179,7 @@ precheck() {
   # 隧道端口必须与 arena 的 target 端口一致（配套关系：tunnel.env ↔ secrets.json / ssh config）。
   local want
   if want="$(arena_target_port)" && [ -n "$want" ] && [ "$want" != "$REMOTE_PORT" ]; then
-    echo "端口不一致：隧道 REMOTE_PORT=$REMOTE_PORT，而 arena 的 target 端口是 $want。" >&2
+    echo "端口不一致：隧道 REMOTE_PORT=${REMOTE_PORT}，而 arena 的 target 端口是 ${want}。" >&2
     echo "  两者必须相同：改 tunnel.env 的 REMOTE_PORT，或重新导入 secrets.json（hosts.target.port）。" >&2
     return 1
   fi
@@ -346,9 +346,9 @@ do_config() {
   if [ -z "$want" ]; then
     echo "arena 端口    = 未导入（先 arena import）"
   elif [ "$want" = "$REMOTE_PORT" ]; then
-    echo "arena 端口    = $want（与隧道一致 ✔）"
+    echo "arena 端口    = ${want}（与隧道一致 ✔）"
   else
-    echo "arena 端口    = $want（与隧道 $REMOTE_PORT 不一致 ✘）"
+    echo "arena 端口    = ${want}（与隧道 ${REMOTE_PORT} 不一致 ✘）"
   fi
   if wpid=$(current_watch_pid); then echo "看护         = running (pid $wpid)"; else echo "看护         = 未运行"; fi
   return 0
