@@ -28,6 +28,21 @@ jobs:
           for f in scripts/*.sh hooks/pre-commit; do
             bash -n "$f"
           done
+      - name: 变量名边界（macOS 的 /bin/sh 是 bash 3.2，按字节解析变量名）
+        run: |
+          # $tag（...  里的全角括号会被并进变量名 → set -u 下 "tag?: unbound variable"，
+          # GNU/Linux 上侥幸通过、macOS 上必炸（v0.1.4 就是这样发出去的）。
+          # 一律写 ${tag}。这里把它变成门禁。
+          bad=0
+          for f in scripts/*.sh hooks/pre-commit; do
+            # 只看非注释行里的 $VAR 紧跟非 ASCII 字符
+            if perl -ne 'next if /^\s*#/; exit 1 if /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/' "$f"; then :; else
+              echo "::error file=$f::\$VAR 后紧跟多字节字符，请写成 \${VAR}"
+              perl -ne 'next if /^\s*#/; print "$ARGV:$.: $_" if /\$[A-Za-z_][A-Za-z0-9_]*[^\x00-\x7F]/' "$f"
+              bad=1
+            fi
+          done
+          exit $bad
       - name: 钩子生效性（本地工作区应输出 hooks；CI 裸克隆未设置属正常）
         run: git config core.hooksPath || echo "裸克隆未设置 hooksPath（正常，arena bootstrap 会修复）"
 

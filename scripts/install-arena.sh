@@ -88,11 +88,9 @@ echo "校验和 OK。"
 
 tar -xzf "$archive"
 mkdir -p "$INSTALL_DIR"
-# 用 cp + chmod，而不是 install(1)：
-#   - macOS 的 BSD install 把选项放在两个操作数之后会出错（GNU 能接受 `install src dst -m 0755`，
-#     BSD 不行），装完文件根本不存在，脚本却继续往下走；
-#   - 有些精简镜像没有 install(1)。
-# 装完必须验证文件真的在、并且可执行 —— 否则"安装成功"是个谎。
+# 用 cp + chmod，而不是 install(1)：精简镜像里常常没有 install(1)，而 cp/chmod 是 POSIX 必备。
+# 更关键的是装完必须验证文件真的在 —— v0.1.4 的 macOS 安装失败就是教训：
+# 脚本只 echo 一句"已安装"，文件其实不存在，却照样打印成功。
 cp arena "$INSTALL_DIR/arena"
 chmod 0755 "$INSTALL_DIR/arena"
 if [ ! -f "$INSTALL_DIR/arena" ]; then
