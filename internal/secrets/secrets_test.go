@@ -228,3 +228,62 @@ func TestParseGithubKeyRefOptional(t *testing.T) {
 		t.Fatalf("未配置 github 不应因缺少其密钥而报错：%v", err)
 	}
 }
+
+// 严格模式：旧格式字段必须被拒绝，而且报错要说清怎么改。
+func TestParseStrictRejectsLegacyFields(t *testing.T) {
+	cases := map[string]struct {
+		json string
+		want string
+	}{
+		"wstunnel 段": {
+			strings.Replace(validJSON(t), `"hosts": {`, `"wstunnel": {"host": "x"}, "hosts": {`, 1),
+			"wstunnel",
+		},
+		"tooling.sync_alias": {
+			strings.Replace(validJSON(t), `"tooling": {`, `"tooling": {"sync_alias": "old", `, 1),
+			"sync_alias",
+		},
+		"根层 sync_alias": {
+			strings.Replace(validJSON(t), `"hosts": {`, `"sync_alias": "old", "hosts": {`, 1),
+			"sync_alias",
+		},
+		"拼错的字段": {
+			strings.Replace(validJSON(t), `"hostname"`, `"host_name"`, 1),
+			"host_name",
+		},
+		"hosts 里的自定义别名": {
+			strings.Replace(validJSON(t), `"target":  {`, `"my-vm":  {`, 1),
+			"hosts.my-vm",
+		},
+	}
+	for name, c := range cases {
+		_, err := Parse([]byte(c.json))
+		if err == nil {
+			t.Errorf("%s：严格模式应拒绝", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s：报错应提到 %q，实际：%s", name, c.want, err)
+		}
+		if !strings.Contains(err.Error(), "--print-schema") {
+			t.Errorf("%s：报错应指向 --print-schema 方便对照，实际：%s", name, err)
+		}
+	}
+}
+
+func TestParseStrictAllowsAnnotations(t *testing.T) {
+	js := strings.Replace(validJSON(t), `"hosts": {`, `"annotations": {"owner": "ops", "note": "任意备注"}, "hosts": {`, 1)
+	if _, err := Parse([]byte(js)); err != nil {
+		t.Fatalf("annotations 是允许的自由注解块：%v", err)
+	}
+}
+
+func TestParseLenientIgnoresUnknown(t *testing.T) {
+	js := strings.Replace(validJSON(t), `"hosts": {`, `"legacy_extra": 1, "hosts": {`, 1)
+	if _, err := Parse([]byte(js)); err == nil {
+		t.Error("严格模式应拒绝未知字段")
+	}
+	if _, err := ParseLenient([]byte(js)); err != nil {
+		t.Errorf("宽松模式应忽略未知字段：%v", err)
+	}
+}
