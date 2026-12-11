@@ -19,7 +19,9 @@
    git push origin v0.1.4
    ```
 
-5. 等 Actions 跑完后验证：
+5. 等 Actions 跑完后验证（**别只信 Release 页面**——资产齐全不等于用户装得上；
+   `release-smoke.yml` 会在 ubuntu 与 macOS 的干净 runner 上真的走一遍安装，
+   发布后自动触发，也可手动：`gh workflow run release-smoke.yml -f tag=v0.1.5`）：
    - Release 页面资产齐全：`arena_0.1.4_{linux,darwin}_{amd64,arm64}.tar.gz` + `checksums.txt`
    - 匿名走一遍真实安装路径（装到临时目录，别覆盖 `~/bin/arena`）：
 
