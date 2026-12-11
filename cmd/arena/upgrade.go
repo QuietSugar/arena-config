@@ -160,13 +160,61 @@ func selfUpdate() error {
 	return nil
 }
 
-// tryInstallRsync 尽力用 apt 装上 rsync（与原 bash 行为一致；失败由调用方报 FAIL）。
+// tryInstallRsync 尽力装 rsync（失败由调用方报 FAIL）。
+// CI 在 macOS 上也跑，所以不能只认 apt：Linux 走包管理器，macOS 走 Homebrew；
+// 两者都没有时给出可照做的提示，而不是抛一个 "apt-get: command not found"。
 func tryInstallRsync() error {
-	if out, err := exec.Command("sudo", "apt-get", "update", "-qq").CombinedOutput(); err != nil {
-		return fmt.Errorf("apt-get update 失败：%v（%s）", err, strings.TrimSpace(string(out)))
+	if runtime.GOOS == "darwin" {
+		return brewInstallRsync()
 	}
-	if out, err := exec.Command("sudo", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", "install", "-y", "-qq", "rsync").CombinedOutput(); err != nil {
-		return fmt.Errorf("apt-get install rsync 失败：%v（%s）", err, strings.TrimSpace(string(out)))
+	type pm struct {
+		name string
+		args []string
+	}
+	candidates := []pm{
+		{"apt-get", []string{"install", "-y", "-qq", "rsync"}},
+		{"dnf", []string{"install", "-y", "-q", "rsync"}},
+		{"yum", []string{"install", "-y", "-q", "rsync"}},
+		{"apk", []string{"add", "-q", "rsync"}},
+	}
+	for _, c := range candidates {
+		if _, err := exec.LookPath(c.name); err != nil {
+			continue
+		}
+		if c.name == "apt-get" {
+			if out, err := runPrivileged("apt-get", "update", "-qq"); err != nil {
+				return fmt.Errorf("安装 rsync 需要先刷新软件源，但 apt-get update 失败：%v（%s）", err, strings.TrimSpace(out))
+			}
+		}
+		if out, err := runPrivileged(c.name, c.args...); err != nil {
+			return fmt.Errorf("%s 安装 rsync 失败：%v（%s）", c.name, err, strings.TrimSpace(out))
+		}
+		return nil
+	}
+	return fmt.Errorf("没找到可用的包管理器。请手工安装 rsync：Debian/Ubuntu `apt-get install -y rsync`，" +
+		"Fedora `dnf install -y rsync`，Alpine `apk add rsync`，macOS `brew install rsync`")
+}
+
+// runPrivileged 有 sudo 就走 sudo，没有就直接跑（沙箱里通常已是 root；
+// 直接跑 sudo 会得到 "executable file not found" 这种毫无信息量的错误）。
+func runPrivileged(name string, args ...string) (string, error) {
+	cmd := exec.Command(name, args...)
+	if _, err := exec.LookPath("sudo"); err == nil {
+		cmd = exec.Command("sudo", append([]string{name}, args...)...)
+	}
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+// brewInstallRsync 在 macOS 上装 rsync；Homebrew 不在时给出明确提示。
+func brewInstallRsync() error {
+	if _, err := exec.LookPath("brew"); err != nil {
+		return fmt.Errorf("未安装 Homebrew，无法自动装 rsync。请先装 Homebrew（https://brew.sh）或 `xcode-select --install`，再运行 `brew install rsync`")
+	}
+	cmd := exec.Command("brew", "install", "rsync")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("brew install rsync 失败：%v（%s）", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
