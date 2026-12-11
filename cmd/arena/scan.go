@@ -14,7 +14,9 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // 通用机密特征（公开、与具体环境无关；与 hooks/pre-commit 保持一致）。
@@ -57,6 +59,7 @@ func runScan(args []string) int {
 		case "-h", "--help":
 			fmt.Println("用法：arena scan [--json] [--remote]")
 			fmt.Println("泄露审计：工作区 + 全历史 + 不可达对象 + 文件名 + 元数据。退出码：0 无问题 / 1 有问题 / 2 用法错误。")
+			fmt.Println("元数据阈值：提交者比作者晚 >24h 才报（amend/rebase 属正常）；环境变量 ARENA_SCAN_METADATA_SKEW_HOURS 可调。")
 			return 0
 		default:
 			fmt.Fprintf(os.Stderr, "scan：未知参数 %s\n", a)
@@ -243,16 +246,41 @@ func runScan(args []string) int {
 	if !jsonOut {
 		fmt.Println("== 6. 提交元数据 ==")
 	}
-	mHit := 0
+	// 降噪：amend / rebase / cherry-pick 都会让提交者时间晚于作者时间，
+	// 这是日常操作，不是"有人改过历史想掩盖什么"。只在差距异常大（默认 >24h，
+	// 可用 ARENA_SCAN_METADATA_SKEW_HOURS 覆盖）时才当作可疑并计入问题。
+	// 顺序反转（提交者早于作者）仍一律报：正常工具链不会产生这种时间。
+	skewLimit := metadataSkewLimit()
+	suspicious, skewed := 0, 0
 	for _, line := range gitLines(root, "log", "--all", "--format=%h|%ad|%cd", "--date=iso-strict") {
 		parts := strings.SplitN(line, "|", 3)
-		if len(parts) == 3 && parts[1] != parts[2] {
-			bad("元数据", parts[0], "作者时间与提交者时间不一致（可能改过历史）")
-			mHit++
+		if len(parts) != 3 {
+			continue
+		}
+		ad, aerr := time.Parse(time.RFC3339, parts[1])
+		cd, cerr := time.Parse(time.RFC3339, parts[2])
+		if aerr != nil || cerr != nil {
+			continue // 时间格式不可解析时不做判断，宁漏不误报
+		}
+		d := cd.Sub(ad)
+		switch {
+		case d < 0:
+			bad("元数据", parts[0], "提交者时间早于作者时间（正常工具链不会产生，可能被手工改写）")
+			suspicious++
+		case d > skewLimit:
+			bad("元数据", parts[0], fmt.Sprintf("提交时间比作者时间晚 %s（超过 %s 阈值，可能是历史重写）",
+				humanDuration(d), humanDuration(skewLimit)))
+			suspicious++
+		case d > 0:
+			skewed++
 		}
 	}
-	if mHit == 0 && !jsonOut {
-		okMsg("时间一致，未见重写痕迹")
+	if suspicious == 0 && !jsonOut {
+		if skewed > 0 {
+			okMsg(fmt.Sprintf("%d 个提交的提交者时间晚于作者时间（amend/rebase 的正常痕迹，未超阈值）", skewed))
+		} else {
+			okMsg("时间一致，未见重写痕迹")
+		}
 	}
 	if c, err := runGit(root, "log", "-1", "--format=%an <%ae>"); err == nil {
 		res.Committer = strings.TrimSpace(c)
@@ -295,6 +323,31 @@ func runScan(args []string) int {
 		return 1
 	}
 	return 0
+}
+
+// metadataSkewLimit 返回元数据检查的时间差阈值（默认 24h）。
+func metadataSkewLimit() time.Duration {
+	const def = 24 * time.Hour
+	v := strings.TrimSpace(os.Getenv("ARENA_SCAN_METADATA_SKEW_HOURS"))
+	if v == "" {
+		return def
+	}
+	h, err := strconv.ParseFloat(v, 64)
+	if err != nil || h <= 0 {
+		return def
+	}
+	return time.Duration(h * float64(time.Hour))
+}
+
+// humanDuration 只用于提示语：粗到小时/天，避免 "23h59m59.99s" 这种噪音。
+func humanDuration(d time.Duration) string {
+	if d >= 48*time.Hour {
+		return fmt.Sprintf("%.0f 天", d.Hours()/24)
+	}
+	if d >= time.Hour {
+		return fmt.Sprintf("%.0f 小时", d.Hours())
+	}
+	return fmt.Sprintf("%.0f 分钟", d.Minutes())
 }
 
 func loadLocalPatterns() []string {

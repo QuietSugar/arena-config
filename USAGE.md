@@ -90,7 +90,7 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 | 在远端跑本地脚本 | `arena sync run ./script.sh [参数...]`（免引号地狱，推荐） |
 | 远端执行一条命令 | `arena sync ssh '<命令>'` |
 | 两端文件对比 | `arena sync status [远端路径]` |
-| 提交/推送前审计 | `arena scan [--remote]`（工作区+全历史+悬空对象查机密） |
+| 提交/推送前审计 | `arena scan [--remote]`（工作区+全历史+悬空对象查机密；amend/rebase 过的历史不再误报） |
 | 看网络通不通外网 | `arena probe [--json]` |
 | 查看任何命令用法 | `arena <命令> --help` |
 
