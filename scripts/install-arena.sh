@@ -85,7 +85,17 @@ echo "校验和 OK。"
 
 tar -xzf "$archive"
 mkdir -p "$INSTALL_DIR"
-install -m 0755 arena "$INSTALL_DIR/arena"
+# 用 cp + chmod，而不是 install(1)：
+#   - macOS 的 BSD install 把选项放在两个操作数之后会出错（GNU 能接受 `install src dst -m 0755`，
+#     BSD 不行），装完文件根本不存在，脚本却继续往下走；
+#   - 有些精简镜像没有 install(1)。
+# 装完必须验证文件真的在、并且可执行 —— 否则"安装成功"是个谎。
+cp arena "$INSTALL_DIR/arena"
+chmod 0755 "$INSTALL_DIR/arena"
+if [ ! -f "$INSTALL_DIR/arena" ]; then
+  echo "error: 安装后 $INSTALL_DIR/arena 不存在" >&2
+  exit 1
+fi
 
 echo "已安装：$INSTALL_DIR/arena"
 case ":$PATH:" in
