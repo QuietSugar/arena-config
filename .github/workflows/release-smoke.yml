@@ -83,6 +83,10 @@ jobs:
           say "== 运行安装"
           ARENA_INSTALL_DIR="$dir" ARENA_VERSION="$TAG" sh -x "$script" >> "$rep" 2>&1
           say "install_rc=$?"
+          # 后续步骤要用的二进制路径（之前这个变量根本没定义，set -u 下直接 unbound 退出）
+          if [ -x "$dir/arena" ]; then
+            echo "ARENA_BIN=$dir/arena" >> "$GITHUB_ENV"
+          fi
           say "== 目录"; ls -la "$dir" >> "$rep" 2>&1 || true
           say "== arena 文件类型"; file "$dir/arena" >> "$rep" 2>&1 || true
           say "== 输出 sha256"; shasum -a 256 "$dir/arena" >> "$rep" 2>&1 || true
@@ -105,22 +109,28 @@ jobs:
         env:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          # run: 的默认 shell 是 bash -eo pipefail，必须显式关掉 -e，否则第一条失败就退出、
-          # 后面的 ::error:: 注解根本没机会写（本环境只能从 API 读注解，读不到 job 日志）
+          # run: 的默认 shell 是 bash -eo pipefail；必须关掉 -e，
+          # 否则第一条失败就退出，::error:: 注解根本没机会写
+          # （本环境只能从 API 读注解，读不到 job 日志）
           set +e
-          set -u
           rep="$RUNNER_TEMP/verify.txt"
           : > "$rep"
           say() { echo "$@" >> "$rep"; }
+          bin="${ARENA_BIN:-$RUNNER_TEMP/arena-smoke/arena}"
+          say "== 二进制：$bin"
+          ls -l "$bin" >> "$rep" 2>&1
           want="arena ${TAG#v}"
-          got=$("$ARENA_BIN" --version 2>&1)
+          got=$("$bin" --version 2>&1)
           say "version_rc=$? 得到 [$got] 期望 [$want]"
           say "== import --print-schema"
-          "$ARENA_BIN" import --print-schema >> "$rep" 2>&1; say "print_schema_rc=$?"
+          "$bin" import --print-schema >> "$rep" 2>&1; say "print_schema_rc=$?"
           say "== probe --json"
-          "$ARENA_BIN" probe --json >> "$rep" 2>&1; say "probe_rc=$?"
-          # 把每个 rc 都留在报告里，最后统一判定
+          "$bin" probe --json >> "$rep" 2>&1; say "probe_rc=$?"
           bad=$(grep -E '_rc=[1-9]' "$rep" | tr '\n' ' ')
+          case "$got" in
+            "$want") ;;
+            *) bad="$bad 版本不符(得到[$got])" ;;
+          esac
           if [ -n "$bad" ]; then
             node -e '
               const fs=require("fs");
@@ -131,4 +141,4 @@ jobs:
             echo "失败项：$bad"
             exit 1
           fi
-          echo "✅ $TAG 在 ${{ matrix.os }} 上可匿名安装并启动"
+          echo "$TAG 在 ${{ matrix.os }} 上可匿名安装并启动"
