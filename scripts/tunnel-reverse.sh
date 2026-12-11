@@ -29,14 +29,13 @@
 #   PIDFILE / LOGFILE    状态与日志路径（默认 $HOME/.cache/arena/tunnel-<端口>.pid
 #                        与 $HOME/.cache/arena/log/tunnel-<端口>.log）
 #   SSH_OPTS             追加给 ssh 的额外选项（可选）
-#   TUNNEL_SCOPE_CONFIG  1 = 读配置后再把 B_HOST/B_USER/端口锁死（防止事后改文件导致
-#                        status/stop 认不出正在跑的隧道）；默认 1
 #
 # 退出码：0 = 成功（含幂等命中）；1 = 失败（起不来/状态异常/stop 时停不下来）；2 = 用法错误。
 set -u
 
 usage_exit() {
-  sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
+  # 头部注释到 `set -u` 为止（不写死行号：注释一改，帮助就会截断或带上代码）
+  sed -n "2,$(($(grep -n '^set -u' "$0" | head -1 | cut -d: -f1) - 1))p" "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -71,12 +70,24 @@ fi
 # ---- 2) 判定进程身份 ----
 # 防止 PID 复用把无辜进程当成隧道（status 误判 / stop 误杀）。判据是"命令行里
 # 同时出现 -R 127.0.0.1:<端口>:<目标>" 这两个脚本自己拼出来的片段。
+# Linux 读 /proc/<pid>/cmdline（NUL 分隔、最准）；macOS 没有 /proc，退回 ps。
 _TARGET_PORT="${REMOTE_PORT}"
+proc_cmdline() {
+  local pid="$1"
+  if [ -r "/proc/$pid/cmdline" ]; then
+    # 交给子 shell 打开文件：进程恰好在判断与打开之间消失时，重定向失败由**子 shell**
+    # 报错并被 2>/dev/null 吞掉（在当前 shell 里做重定向，`2>/dev/null` 拦不住它）。
+    sh -c 'tr "\0" " " < "$1"' _ "/proc/$pid/cmdline" 2>/dev/null
+  else
+    ps -p "$pid" -o args= 2>/dev/null
+  fi
+}
 is_our_tunnel() {
   local pid="$1"
-  [ -n "$pid" ] && [ -d "/proc/$pid" ] || return 1
+  [ -n "$pid" ] || return 1
+  kill -0 "$pid" 2>/dev/null || return 1
   local cmd
-  cmd="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null)"
+  cmd="$(proc_cmdline "$pid")"
   # 可执行文件可能是 /usr/bin/ssh（setsid 直接 exec），所以按 basename 匹配。
   case "$cmd" in
     ssh\ *|*/ssh\ *) ;;   # 继续检查转发参数
