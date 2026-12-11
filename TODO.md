@@ -10,7 +10,8 @@
 - [ ] `arena update` 独立子命令（当前自我更新内嵌在 `arena bootstrap` 里）
 - [x] `bootstrap` 装 rsync 只认 apt-get（CI 含 macOS 的 `test (macos-latest)` 没走到这条，但真在 mac 上跑就必失败）：改为 Linux 自动挑 apt/dnf/yum/apk、macOS 走 brew，没有 sudo 时直接跑，包管理器缺失时给出可照做的安装命令（含单测）
 - [x] shell-gate 增加"变量名后紧跟多字节字符"检查（v0.1.4 的 macOS 安装失败即由此引起；已用 bash 3.2 语义反例验证能抓到）
-- [ ] Windows 构建：GoReleaser 加 `GOOS=windows`，install 脚本补 PowerShell 版
+- [ ] macOS 支持（**暂缓**：非目标平台，CI 里 macOS 测试改为每周定时跑；恢复成 PR 必跑时把 `ci.yml` 的 `test-macos` 合回 matrix、`release-smoke.yml` 的矩阵加回 `macos-latest`）
+- [ ] Windows 构建（**暂缓**：当前环境用不到，等有真实需求再做）：GoReleaser 加 `GOOS=windows`，install 脚本补 PowerShell 版
 - [ ] secrets.json 多 profile 支持（如 prod/staging 多环境一份 JSON 切换）
 - [ ] pre-commit 薄封装化：`arena scan --staged`（等 arena 二进制在各沙箱普及后再替换 bash 版钩子）
-- [x] CI 增加端到端冒烟：`.github/workflows/release-smoke.yml` —— Release 发布后与手动 dispatch 时，在 ubuntu/macos 干净 runner 上解析 tag、断言四个资产可下载、匿名跑 `install-arena.sh`、校验 `--version` 与 `probe --json`
+- [x] CI 增加端到端冒烟：`.github/workflows/release-smoke.yml` —— Release 发布后与手动 dispatch 时，在干净的 Linux runner 上解析 tag、断言四个资产可下载、匿名跑 `install-arena.sh`、校验 `--version` 与 `probe --json`

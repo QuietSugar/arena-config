@@ -34,10 +34,12 @@ jobs:
   install:
     name: install (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    # 只验目标平台。macOS 目前用不到，且 GitHub 的 macos-latest 常常抢不到机器
+    # （曾让一次发布冒烟白等 15 分钟后 cancelled）；真要用时把 macos-latest 加回来。
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest]
     steps:
       - name: 解析版本
         id: v
