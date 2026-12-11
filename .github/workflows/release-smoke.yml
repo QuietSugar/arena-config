@@ -99,11 +99,19 @@ jobs:
         env:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
-          set -eu
-          got=$("$ARENA_BIN" --version) || { echo "无法执行 arena（见上一步的诊断）" >&2; exit 1; }
+          set -u
+          # 用 ::error:: 把实际值写进注解（本环境只能从 API 读注解，读不到 job 日志）
+          if ! got=$("$ARENA_BIN" --version 2>&1); then
+            rc=$?
+            echo "::error::无法执行 $ARENA_BIN（退出码 $rc，输出：$got）"
+            exit 1
+          fi
           want="arena ${TAG#v}"
           echo "安装得到：$got（期望：$want）"
-          [ "$got" = "$want" ] || { echo "版本不符" >&2; exit 1; }
+          if [ "$got" != "$want" ]; then
+            echo "::error::版本不符：得到 [$got]，期望 [$want]"
+            exit 1
+          fi
 
           # 不需要任何密钥即可跑的命令：帮我们把二进制跑起来（能启动 = 架构与依赖都 OK）
           "$ARENA_BIN" import --print-schema > /dev/null
