@@ -89,7 +89,7 @@ func runBootstrap(args []string) int {
 				_, _ = runGit(repoRoot, "config", "branch."+branch+".merge", "refs/heads/"+branch)
 				add("ok", "远端 origin 已重建（"+branch+"）")
 			} else {
-				add("warn", "无法重建 origin：env.sh 里没有 ARENA_ORIGIN_URL（先运行 arena import）")
+				add("warn", "无法重建 origin：env.sh 里没有 ARENA_ORIGIN_URL（client.json 补上 github 块后重新 arena import-client）")
 			}
 		}
 		if out, _ := runGit(repoRoot, "config", "core.hooksPath"); strings.TrimSpace(out) != "hooks" {
@@ -118,6 +118,11 @@ func runBootstrap(args []string) int {
 		add("fail", "私钥不存在 → 请把 client.json 交给用户或从备份恢复，然后运行 arena import-client")
 	} else {
 		_ = os.Chmod(sshDir, 0o700)
+		// 先记下"修之前"私钥权限是否过宽（后面的归一化会把所有私钥压成 600，之后就看不出问题了）
+		loosePrivs := []string{}
+		if st, err := os.Stat(keyPath); err == nil && st.Mode().Perm()&0o077 != 0 {
+			loosePrivs = append(loosePrivs, fmt.Sprintf("%s(%04o)", filepath.Base(keyPath), st.Mode().Perm()))
+		}
 		entries, _ := os.ReadDir(sshDir)
 		for _, e := range entries {
 			st, err := e.Info()
@@ -130,7 +135,12 @@ func runBootstrap(args []string) int {
 				_ = os.Chmod(filepath.Join(sshDir, e.Name()), 0o600)
 			}
 		}
-		add("ok", "私钥权限 600")
+		if len(loosePrivs) > 0 {
+			add("warn", "私钥权限过宽 → 已改为 600："+strings.Join(loosePrivs, ", ")+
+				"；ssh 会拒绝使用宽权限私钥，改完应可连")
+		} else {
+			add("ok", "私钥权限 600")
+		}
 		if exp := env["ARENA_EXPECTED_PUBKEY"]; exp != "" {
 			if err := roleconfig.CheckExpectedPubkey(keyPath, exp); err != nil {
 				add("fail", err.Error())
@@ -140,12 +150,46 @@ func runBootstrap(args []string) int {
 		}
 	}
 
+	// 1b. 派生机密目录权限（快照恢复后常见 755/644）
+	secDir := filepath.Join(os.Getenv("HOME"), ".arena-secrets")
+	if st, err := os.Stat(secDir); err == nil && !st.IsDir() {
+		add("fail", "~/.arena-secrets 不是目录")
+	} else if err == nil {
+		fixed := 0
+		if st.Mode().Perm() != 0o700 {
+			_ = os.Chmod(secDir, 0o700)
+			fixed++
+		}
+		entries, _ := os.ReadDir(secDir)
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			p := filepath.Join(secDir, e.Name())
+			if info, err := e.Info(); err == nil && info.Mode().Perm() != 0o600 {
+				if os.Chmod(p, 0o600) == nil {
+					fixed++
+				}
+			}
+		}
+		if fixed > 0 {
+			add("warn", fmt.Sprintf("~/.arena-secrets 权限已修正（%d 处 → 目录 700 / 文件 600）", fixed))
+		} else {
+			add("ok", "~/.arena-secrets 权限正常（700/600）")
+		}
+	} else {
+		add("warn", "未找到 ~/.arena-secrets（先运行 arena import-client 或 import-server）")
+	}
+
 	// 2. 自更新
 	section("2. arena 自更新（GitHub Release）")
 	if noSelfUpdate {
 		add("warn", "--no-self-update：跳过")
-	} else if err := selfUpdate(); err != nil {
+	} else if updated, err := selfUpdate(); err != nil {
 		add("warn", "自更新不可用："+err.Error())
+	} else if updated {
+		// 二进制已被替换，但**当前进程**仍在跑旧版本 —— 不能说"已是最新"。
+		add("ok", "已更新到最新版（"+version+" → 最新；新版本从下次启动生效）")
 	} else {
 		add("ok", "arena 已是最新（"+version+"）")
 	}

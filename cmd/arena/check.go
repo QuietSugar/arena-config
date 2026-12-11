@@ -84,10 +84,10 @@ func classifyWith(stderr string, s settings) (string, string) {
 		return "hostkey", `主机指纹与 known_hosts 不符。**停下来问用户**：可能对方重装，也可能有人在中间。
         绝对不要 ssh-keygen -R，也不要关 StrictHostKeyChecking。`
 	case containsAny(stderr, "Permission denied"):
-		return "auth", `认证失败 —— 检查私钥是否完整（重新导入 secrets.json），
-        以及服务端是否还有对应的 authorized_keys。`
+		return "auth", `认证失败 —— 检查私钥是否完整（重新运行 arena import-client 导入 client.json），
+        以及服务端是否还有对应的 authorized_keys。私钥权限过宽（组/其他人可读）也会被拒。`
 	case containsAny(stderr, "Could not resolve hostname", "No such file or directory"):
-		return "config", "ssh 配置或依赖缺失 —— 先运行 arena import 导入 secrets.json。"
+		return "config", "ssh 配置或依赖缺失 —— 先运行 arena import-client 导入 client.json。"
 	default:
 		return "unknown", "未知错误（见上面的原文）。不要自行猜测或绕路，把原文交给用户。"
 	}
@@ -124,11 +124,11 @@ func tunnelAdvice(transit string, remotePort int) string {
 		// 配置里读不到端口：不猜具体数字，给通用说法
 		return fmt.Sprintf(`连不上 —— 多半是反向隧道断了。
         请用户在内网机器重建反向隧道：ssh -R <中转机监听端口>:localhost:22 root@%s
-        （监听端口取自 secrets.json 的 hosts.target.port）
+        （监听端口取自 client.json 的 target.port，由 server.json 的 forward.remote_port 决定）
         修好后重试即可；不要自己找绕路方案，也不要去中转机上排查。`, transit)
 	}
 	return fmt.Sprintf(`连不上 —— 多半是反向隧道断了。
         请用户在内网机器执行：ssh -R %d:localhost:22 root@%s
-        （%d = secrets.json 里 hosts.target.port，即中转机上的监听端口）
+        （%d = client.json 的 target.port，即中转机上的监听端口；由 server 端的 forward.remote_port 决定）
         修好后重试即可；不要自己找绕路方案，也不要去中转机上排查。`, remotePort, transit, remotePort)
 }

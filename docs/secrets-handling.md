@@ -9,13 +9,14 @@
 │  代码、模板、文档、schema                  │
 │  占位符 {{TRANSIT_HOST}} / {{WS_PREFIX}}   │
 └───────────────────────────────────────────┘
-                 ▲ 渲染（arena import）
-┌─ secrets.json（用户粘贴，唯一私密载体）───┐
-│  密钥(base64)、主机、端口、前缀、模式串    │
+                 ▲ 渲染（arena import-client / import-server）
+┌─ server.json / client.json（各自独立）────┐
+│  server：中转机、真实目标、端口、诊断账号   │
+│  client：目标入口(127.0.0.1)、端口、指纹    │
 └───────────────────────────────────────────┘
 ```
 
-机密清单（这些东西**只能**出现在 `secrets.json` 和本机磁盘上）：
+机密清单（这些东西**只能**出现在 `server.json` / `client.json` 和本机磁盘上）：
 
 - SSH 私钥（两把：一把给目标机+中转机跳转，一把给代码托管）
 - 主机地址、端口、内网 IP、域名
@@ -33,7 +34,7 @@
 | 3. `arena scan` | 工作区 + **全历史对象** + 不可达对象 | 历史残留、别人推上来的东西 |
 
 模式串（真实 IP、域名、前缀）不写在公开的代码里，而是来自
-`~/.arena-secrets/secret-patterns` —— 由 `arena import` 从 JSON 生成。
+`~/.arena-secrets/secret-patterns` —— 由 `arena import-client` / `import-server` 从 JSON 生成。
 所以公开仓的检查逻辑是通用的，**项目专属的部分留在了本机**。
 
 ## 3. 已知的坑（都踩过）
@@ -97,22 +98,25 @@ ssh -F /tmp/x/.ssh/config -o UserKnownHostsFile=/tmp/x/.ssh/known_hosts <别名>
 
 三种方式（脚本都支持）：
 
+**client 端（沙箱）**与 **server 端（跑隧道的那台）** 各有自己的 JSON，互不复用：
+
 ```bash
-# 直接贴进来（推荐一次粘贴完成）
-arena import --from-stdin <<'JSON'
-{ "schema": "arena-secrets/1", ... }
+# client：沙箱里
+arena import-client --from-stdin <<'JSON'
+{ "schema": "arena-client/1", ... }
 JSON
 
-# 或先落盘
-install -m 600 /dev/stdin ~/.arena-secrets/secrets.json
-arena import
+# server：跑隧道的那台
+arena import-server --from-json /path/to/server.json
 
-# 或走参数
-arena import --from-json /path/to/secrets.json
+# 或先落盘（权限 600），再不带参数导入（默认读 ~/.arena-secrets/<角色>.json）
+install -m 600 /dev/stdin ~/.arena-secrets/client.json
+arena import-client
 ```
 
 导入脚本会：写入密钥（权限 600）→ 校验私钥↔公钥配对 → 渲染 ssh config →
-用**主机公钥**生成 `known_hosts`（主机名哈希）→ 写派生配置与模式串 → 渲染 `AGENTS.local.md`。
+用**主机公钥**生成 `known_hosts`（主机名哈希）→ 写派生配置与模式串 → 渲染 `AGENTS.local.md`（仅 client）。
+旧的单份 `secrets.json` 已废弃，迁移用 `scripts/migrate-role-secrets.sh`。
 
 **粘贴即视为进入对话记录。** 需要更严格的话，让用户把 JSON 放到磁盘上、只告诉你路径。
 

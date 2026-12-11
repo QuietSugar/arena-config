@@ -423,7 +423,7 @@ func matchSample(re *regexp.Regexp, b []byte) string {
 
 func sensitiveName(base string) bool {
 	switch base {
-	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".git-credentials", "secrets.json", "AGENTS.local.md":
+	case "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", ".netrc", ".git-credentials", "secrets.json", "server.json", "client.json", "AGENTS.local.md":
 		return true
 	}
 	for _, suf := range []string{".pem", ".key", ".p12", ".pfx", ".local.md"} {

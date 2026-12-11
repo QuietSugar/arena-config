@@ -1,6 +1,6 @@
 # 架构：怎么从沙箱到达 NAT 后面的机器
 
-> 本文不含任何真实地址。实际值在 `AGENTS.local.md`（由 `arena import` 渲染）与
+> 本文不含任何真实地址。实际值在 `AGENTS.local.md`（由 `arena import-client` 渲染）与
 > `secrets.json` / `tunnel.env` 里；后两者建议放在**私有仓**（本仓是公开仓，只放模板）。
 
 ## 1. 约束与设计
@@ -72,7 +72,8 @@ Host target
 
 单目标模型下别名固定为 `target` / `transit`（GitHub 可选），secrets.json 不再提供 alias。
 这里的"单目标"指**同一时刻只有一个目标机**，不是说目标机永远是同一台：
-换机器时改 `hosts.target`、对应的 `host_keys` 与 `tunnel.env`，重新 `arena import` 即可。
+换机器时改 server.json 的 `forward.local_target`、必要时 `remote_port`，重新 `arena import-server` 即可
+（client.json 只有在端口变化时才需要跟着改）。
 
 ssh 先连中转机，**在中转机上**再连 `127.0.0.1:2222`（反向隧道入口），
 最终落到目标机 sshd。沙箱侧零额外安装。
@@ -112,11 +113,11 @@ ssh 先连中转机，**在中转机上**再连 `127.0.0.1:2222`（反向隧道�
 1. **中转机**：只需能 SSH（22）登录 + 运行上面的反向隧道命令；无部署
 2. **目标机**：`ssh-keygen` 生成密钥（或沿用），把公钥加入 `authorized_keys`；
    起反向隧道 `ssh -R <hosts.target.port>:localhost:22 root@<中转机>`
-   （示例里常用 2222，但**以 secrets.json 的 `hosts.target.port` 为准**）
+   （**以 server.json 的 `forward.remote_port` 为准**）
 3. **收集主机公钥**：从每台机器的 `/etc/ssh/ssh_host_ed25519_key.pub` 拿到公钥本身
    （不要用指纹 —— 指纹无法反推公钥）
 4. **写 `secrets.json`**：密钥、主机、主机公钥、模式串
-5. **导入**：`arena import --from-json secrets.json`
+5. **导入**：`arena import-server --from-json server.json` 与 `arena import-client --from-json client.json`
 6. **验证**：`arena check` 与 `arena sync ssh hostname`
 
 ### 反向隧道长期化

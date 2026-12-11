@@ -16,7 +16,7 @@ func TestClassify(t *testing.T) {
 		{"连接拒绝", "channel 0: open failed: connect failed: Connection refused", "tunnel", "反向隧道"},
 		{"指纹变更", "REMOTE HOST IDENTIFICATION HAS CHANGED", "hostkey", "停下来问用户"},
 		{"认证失败", "Permission denied (publickey)", "auth", "认证失败"},
-		{"配置缺失", "Could not resolve hostname my-target", "config", "arena import"},
+		{"配置缺失", "Could not resolve hostname my-target", "config", "arena import-client"},
 		{"未知错误", "some weird failure", "unknown", "原文交给用户"},
 	}
 	for _, c := range cases {

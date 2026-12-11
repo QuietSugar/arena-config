@@ -9,11 +9,9 @@
 > 只用构建好的二进制，**不本地构建**；源码仅作问题排查时的参考。
 > 只有明确承担**维护者**角色时，才动手改代码（规矩见 [AGENTS.md](AGENTS.md)）。
 >
-> **改进点持久化（使用者的职责）**：发现任何问题与改进诉求
-> （文档链接失效、命令报错、行为与文档不符、想要的能力），记到仓库的
-> [GitHub Issues](https://github.com/QuietSugar/arena-config/issues)。
-> 一条 issue 只写**大概要求**即可——问题现象 + 期望行为，一两句话说清，不用太细。
-> 维护者开工前先扫一眼 open issues。
+> **发现问题和改进诉求（文档链接失效、命令报错、行为与文档不符、想要的能力）**：
+> **提醒用户**即可，一两句话写清现象与期望。不要自行提交到 GitHub Issues
+> （本环境没有可用的 GitHub 凭据）。
 
 ## 1. 安装 arena
 
@@ -84,7 +82,7 @@ arena server doctor            # 中转机只读诊断（需 server.json 配 dia
 | `hosts.target` / `host_keys` 里区分多台机器 | 目标机条目可加 `"hostname"` / `"port"` | 用它们指向另一台机器（同机多隧道时钉扎不同指纹） |
 | `hosts.<自定义>.key`: 不存在的密钥名 | 与本文件 `ssh_keys[].name` 完全一致 | 写错以前只会在 `ssh` 时报 `identity file not accessible` |
 
-改完重新 `arena import` 即可幂等覆盖。仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
+改完重新 `arena import-client` 即可幂等覆盖。仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
 
 ```bash
 arena check     # 期望：[OK] 可达：<主机名> <用户>
@@ -159,7 +157,7 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 | `channel 0: open failed: connect failed: Connection refused` | 同上，反向隧道没在监听 | 同上：`bash scripts/tunnel-reverse.sh start` |
 | `Permission denied (publickey)` | 通道通，认证失败 | 查私钥是否完整 / 服务端 authorized_keys |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 | **停下来问目标机管理员**（可能重装，也可能被中间人），绝不 `ssh-keygen -R` |
-| `Could not resolve hostname` | 环境没导入 | 先 `arena import` |
+| `Could not resolve hostname` | 环境没导入 | 先 `arena import-client`（client 端）/ `arena import-server`（server 端） |
 
 使用纪律（任何时候都成立）：
 

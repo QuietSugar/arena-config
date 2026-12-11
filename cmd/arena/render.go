@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-// 模板打进二进制：arena import 无需克隆仓库即可渲染环境（空沙箱场景）。
+// 模板打进二进制：arena import-client 无需克隆仓库即可渲染环境（空沙箱场景）。
 // 模板用 {{占位符}} 风格，按序做字符串替换（与旧 python 实现同构）。
 
 //go:embed templates/ssh_config.tmpl
@@ -23,7 +23,7 @@ var leftoverRe = regexp.MustCompile(`\{\{(\w+)\}\}`)
 type kv struct{ k, v string }
 
 // renderIf 渲染"可选块"：区块以 "{{KEY_START}}" 与 "{{KEY_END}}" 标记（各自成行），
-// 整块保留或整块删除，随后再按 subs 替换其余占位符。用于 hosts.github 这类可选主机。
+// 整块保留或整块删除，随后再按 subs 替换其余占位符。用于 client.json 的 github 这类可选块。
 func renderIf(tmpl, key string, keep bool, subs []kv) (string, error) {
 	startMark := "{{" + key + "_START}}"
 	endMark := "{{" + key + "_END}}"

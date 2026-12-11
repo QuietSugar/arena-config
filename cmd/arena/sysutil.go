@@ -112,7 +112,7 @@ func normalizeKeyPerms(sshDir string) {
 	}
 }
 
-// writeBashrcBlock 幂等写入 PATH/KEY/VL 快捷变量，并让新 shell 自动 source env.sh。
+// writeBashrcBlock 幂等写入 PATH/KEY/VL 快捷变量，并让新 shell 自动 source env.sh（由 import-client 调用）。
 //
 // 两个历史坑一起修：
 //   - env.sh 头注释写着"供 shell 里 source"，但从来没人 source 它 —— 那几行等于没生效；
@@ -126,7 +126,7 @@ func writeBashrcBlock() {
 	if err != nil {
 		return
 	}
-	const begin = "# >>> arena-config：快捷变量（由 arena import 写入；重跑 import 会整块替换）"
+	const begin = "# >>> arena-config：快捷变量（由 arena import-client 写入；重跑 import-client 会整块替换）"
 	const end = "# <<< arena-config：快捷变量"
 	block := begin + `
 export PATH="$HOME/bin:$PATH"          # ~/bin 跨快照保留；/usr/local/bin 会丢

@@ -56,16 +56,18 @@ func latestReleaseTag(repo string) (string, error) {
 
 // selfUpdate 检查并安装 GitHub Release 上的更新版本（带 sha256 校验，旧版备份）。
 // 任何网络/校验问题都返回 error —— 调用方降级为 WARN，不影响自检主流程。
-func selfUpdate() error {
+// selfUpdate 检查并安装最新 Release。
+// 返回 updated=true 表示这次真的换掉了二进制（调用方不能再声称"已是最新"）。
+func selfUpdate() (updated bool, err error) {
 	if version == "dev" {
-		return fmt.Errorf("开发构建（version=dev），跳过")
+		return false, fmt.Errorf("开发构建（version=dev），跳过")
 	}
 	tag, err := latestReleaseTag(releaseRepo)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if tag == "v"+version {
-		return nil
+		return false, nil
 	}
 	ver := strings.TrimPrefix(tag, "v")
 	archive := fmt.Sprintf("arena_%s_%s_%s.tar.gz", ver, runtime.GOOS, runtime.GOARCH)
@@ -73,7 +75,7 @@ func selfUpdate() error {
 
 	tmp, err := os.MkdirTemp("", "arena-update-*")
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer os.RemoveAll(tmp)
 
@@ -98,11 +100,11 @@ func selfUpdate() error {
 	}
 	archData, err := dl(archive)
 	if err != nil {
-		return err
+		return false, err
 	}
 	sumsData, err := dl("checksums.txt")
 	if err != nil {
-		return err
+		return false, err
 	}
 	// 期望行先取出来再校验（不要管道空过）
 	var expected string
@@ -113,16 +115,16 @@ func selfUpdate() error {
 		}
 	}
 	if expected == "" {
-		return fmt.Errorf("checksums.txt 里没有 %s —— 中止", archive)
+		return false, fmt.Errorf("checksums.txt 里没有 %s —— 中止", archive)
 	}
 	sum := sha256.Sum256(archData)
 	if got := hex.EncodeToString(sum[:]); got != expected {
-		return fmt.Errorf("校验和不符（ got %s, want %s）—— 中止", got, expected)
+		return false, fmt.Errorf("校验和不符（ got %s, want %s）—— 中止", got, expected)
 	}
 
 	gz, err := gzip.NewReader(bytes.NewReader(archData))
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
@@ -133,31 +135,31 @@ func selfUpdate() error {
 			break
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
 		if filepath.Base(hdr.Name) == "arena" {
 			binary, err = io.ReadAll(tr)
 			if err != nil {
-				return err
+				return false, err
 			}
 			break
 		}
 	}
 	if binary == nil {
-		return fmt.Errorf("压缩包里找不到 arena 二进制")
+		return false, fmt.Errorf("压缩包里找不到 arena 二进制")
 	}
 	dst := filepath.Join(os.Getenv("HOME"), "bin", "arena")
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
+		return false, err
 	}
 	if _, err := os.Stat(dst); err == nil {
 		_ = os.Rename(dst, fmt.Sprintf("%s.bak.%d", dst, time.Now().Unix()))
 	}
 	if err := os.WriteFile(dst, binary, 0o755); err != nil {
-		return err
+		return false, err
 	}
 	fmt.Printf("  自更新完成：%s → %s\n", version, tag)
-	return nil
+	return false, nil
 }
 
 // tryInstallRsync 尽力装 rsync（失败由调用方报 FAIL）。

@@ -11,7 +11,7 @@
 
 arena 二进制自带，走 `ssh target`（ProxyJump 经中转机 22，需要出网 22）。
 
-> `arena import` 会把 arena 自安装到 **`~/bin/arena`**（`~/bin` 已写进 `.bashrc` 的 PATH）。
+> `arena import-client` / `arena import-server` 会把 arena 自安装到 **`~/bin/arena`**（`~/bin` 已写进 `.bashrc` 的 PATH）。
 > ⚠️ 不要用 `/usr/local/bin` —— 它不在快照范围内，重启即丢。
 
 ```bash
@@ -156,7 +156,7 @@ YAML 解析能过不代表跑得通（枚举值、变量展开、执行顺序都
 每次建连都要做完整的握手（含经中转机跳转的两跳），实测**单次 2.8~3.5 秒**。
 启用连接复用后，后续连接降到 **约 0.53 秒（提升 5 倍）**。
 
-**已默认开启**（写在仓库的 `ssh/config` 模板里，`arena import` 会建好 `~/.ssh/cm`）：
+**已默认开启**（写在仓库的 `ssh_config.tmpl` 模板里，`arena import-client` 会建好 `~/.ssh/cm`）：
 
 ```
 ControlMaster auto

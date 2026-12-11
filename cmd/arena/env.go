@@ -109,7 +109,7 @@ func runEnv(args []string) int {
 		if res.HasGithub {
 			fmt.Println("  GitHub 别名：" + res.GithubAlias + "（origin 可自动重建）")
 		} else {
-			fmt.Println("  GitHub：未配置（需要 git push 时补上 hosts.github）")
+			fmt.Println("  GitHub：未配置（需要 git push 时给 client.json 补上 github 块）")
 		}
 		fmt.Println("  默认远端同步路径：" + res.DefaultRemote)
 		if len(res.KeyFiles) > 0 {

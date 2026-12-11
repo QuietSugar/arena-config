@@ -15,7 +15,7 @@
 **arena-config** 是一个 Go 单二进制工具（`arena`）+ 两个零依赖 shell 底线文件：
 在沙箱里安全地操作一台 NAT 后面的目标机 —— 建立连接、同步代码、跑远端脚本，
 同时保证**机密永不进入这个仓库**。公开仓只含源码、模板（占位符）和文档；
-所有私密值由用户在开工时粘贴一份 `secrets.json`，由 `arena import` 渲染成可用环境。
+所有私密值由用户在开工时提供 `client.json` / `server.json`，分别由 `arena import-client` / `arena import-server` 渲染成可用环境。
 
 模型一句话：**目标机主动建反向隧道连到中转机，中转机只做转发，沙箱经 SSH 跳板（22）连进去。**
 
@@ -69,12 +69,13 @@
 > 完整步骤见[快照恢复急救](USAGE.md#快照恢复急救)。
 
 维护者每次开工先扫一眼 [Issues](https://github.com/QuietSugar/arena-config/issues)
-——使用者的改进诉求都记在那里（每条只写大概要求）：
+——使用者的改进诉求可能在那边（使用者环境无 GitHub 凭据，多数会直接口头反馈）。
 
 ```bash
-arena import --from-json /path/to/secrets.json   # 1. 导入机密（或 --from-stdin / 默认路径）
-arena bootstrap                                  # 2. 沙箱被回收过就自检修复
-arena check                                      # 3. 确认连通
+arena import-client --from-json /path/to/client.json   # client 端（沙箱）
+arena import-server --from-json /path/to/server.json   # server 端（跑隧道的那台）
+arena bootstrap                                        # 沙箱被回收过就自检修复
+arena check                                            # 确认连通
 ```
 
 导入后 `ssh <目标机别名>`、`arena sync` 即可用，`AGENTS.local.md` 会被渲染出来。
