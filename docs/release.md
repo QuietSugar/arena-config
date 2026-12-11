@@ -20,8 +20,9 @@
    ```
 
 5. 等 Actions 跑完后验证（**别只信 Release 页面**——资产齐全不等于用户装得上；
-   `release-smoke.yml` 会在 ubuntu 与 macOS 的干净 runner 上真的走一遍安装，
-   发布后自动触发，也可手动：`gh workflow run release-smoke.yml -f tag=v0.1.5`）：
+   `release.yml` 构建完会用 `workflow_call` 直接调 `release-smoke.yml`，
+   在 ubuntu 与 macOS 的干净 runner 上真的装一次；也可手动：
+   `gh workflow run release-smoke.yml -f tag=v0.1.5`）：
    - Release 页面资产齐全：`arena_0.1.4_{linux,darwin}_{amd64,arm64}.tar.gz` + `checksums.txt`
    - 匿名走一遍真实安装路径（装到临时目录，别覆盖 `~/bin/arena`）：
 
@@ -44,3 +45,11 @@
 
 - 只从 master 打 tag；tag 只前进不复用（已推送的 tag 要改内容，只能升版本号）。
 - 发版顺序不能乱：**先改示例并推送，再打 tag**——否则 Release 里的报错提示还在指旧版。
+
+## 为什么冒烟不是靠 `release: published` 触发
+
+`release.yml` 用 `GITHUB_TOKEN` 创建 Release，而 **token 产生的事件不会再触发其他
+workflow**（GitHub 的老限制）。所以冒烟由 `release.yml` 末尾的 `smoke` job 直接
+`workflow_call` 调用；`release-smoke.yml` 里保留 `release: published` 只是兜底
+（将来若换成别的身份发布，仍会自动跑）。发完版先看 `release` 这个 run 里有没有
+`smoke / install (macos-latest)`，别只看 Release 页面。
