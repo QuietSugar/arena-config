@@ -80,13 +80,19 @@ jobs:
 
       - name: 诊断安装结果（失败时也留证据）
         if: always()
+        # 本开发环境的 Actions 运行日志被重定向到 blob 存储、沙箱取不到；
+        # 而 Annotation（core.setFailed 写出的错误）走 API 可取，所以一并写进去。
         run: |
           echo "--- 目录 ---"
           ls -la "$RUNNER_TEMP/arena-smoke" || true
           echo "--- file ---"
           file "$RUNNER_TEMP/arena-smoke/arena" 2>/dev/null || true
           echo "--- 直接执行 ---"
-          "$RUNNER_TEMP/arena-smoke/arena" --version 2>&1 || echo "（--version 失败，退出码 $?）"
+          out=$("$RUNNER_TEMP/arena-smoke/arena" --version 2>&1); rc=$?
+          echo "$out"; echo "退出码=$rc"
+          if [ "$rc" != 0 ]; then
+            echo "setFailed::arena --version 退出码=$rc；输出=$out；file=$(file -b "$RUNNER_TEMP/arena-smoke/arena" 2>/dev/null)"
+          fi
 
       - name: 校验版本与自检
         env:
