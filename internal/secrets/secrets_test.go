@@ -186,3 +186,45 @@ func TestDefaultRemoteRootFallback(t *testing.T) {
 		t.Errorf("缺省时应用 %s，实际 %q", DefaultRemoteRoot, s.Tooling.DefaultRemoteRoot)
 	}
 }
+
+// 不兼容旧格式，但必须"报错"而不是静默降级为半套环境。
+func TestParseRejectsLegacyAlias(t *testing.T) {
+	js := strings.Replace(validJSON(t), `"alias": "target"`, `"alias": "my-custom-target"`, 1)
+	_, err := Parse([]byte(js))
+	if err == nil {
+		t.Fatal("自定义 alias 应被拒绝")
+	}
+	msg := err.Error()
+	for _, want := range []string{"my-custom-target", "target", "transit", "github"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("报错应提到 %q 以指导改写，实际：%s", want, msg)
+		}
+	}
+}
+
+func TestParseRejectsEmptyAlias(t *testing.T) {
+	js := strings.Replace(validJSON(t), `{"alias": "target", `, `{"alias": "", `, 1)
+	if _, err := Parse([]byte(js)); err == nil {
+		t.Fatal("空 alias 应被拒绝")
+	}
+}
+
+func TestParseRejectsDanglingKeyRef(t *testing.T) {
+	for _, field := range []string{`"user": "dev", "key": "id_ed25519"`, `"user": "root", "key": "id_ed25519"`} {
+		js := strings.Replace(validJSON(t), field, strings.Replace(field, `"id_ed25519"`, `"id_does_not_exist"`, 1), 1)
+		_, err := Parse([]byte(js))
+		if err == nil {
+			t.Fatalf("指向不存在密钥应被拒绝：%s", field)
+		}
+		if !strings.Contains(err.Error(), "id_does_not_exist") || !strings.Contains(err.Error(), "id_ed25519") {
+			t.Errorf("报错应同时给出错误值与可用名字，实际：%s", err)
+		}
+	}
+}
+
+func TestParseGithubKeyRefOptional(t *testing.T) {
+	// 未配置 github 时，不需要 github 的密钥存在于 ssh_keys
+	if _, err := Parse([]byte(validJSON(t))); err != nil {
+		t.Fatalf("未配置 github 不应因缺少其密钥而报错：%v", err)
+	}
+}

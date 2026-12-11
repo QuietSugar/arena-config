@@ -50,7 +50,9 @@ const schemaDoc = `secrets.json 结构（arena-secrets/1，单目标）
 }
 
 规则：
-  * 别名固定：target / transit / github，JSON 里不再提供 alias
+  * 别名固定：target / transit / github —— host_keys[].alias 只能取这三个值，
+    自定义别名（旧格式）会被**明确拒绝**（不静默丢弃），报错里带改法
+  * hosts.*.key 会被校验：必须等于某个 ssh_keys[].name，否则导不进去
   * "单目标"= 同一时刻只连一个；换机器改 hosts.target / host_keys / tunnel.env 后重新导入
   * hosts.github 整块缺省 = 不配置 deploy key（导入会提示"需要时补上"）
   * host_keys[].hostname/port 仅对 alias=target 生效：同机多隧道时给另一台目标机钉扎指纹

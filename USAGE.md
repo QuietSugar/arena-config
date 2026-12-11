@@ -47,6 +47,19 @@ arena env                                        # 环境概况（不输出任�
 写派生配置 → 启用 pre-commit 钩子 → 自安装到 `~/bin`。
 在仓库目录里跑还会渲染出 `AGENTS.local.md`（环境专属规则）。
 
+### 从旧格式迁移（自定义 alias → 固定 target / transit / github）
+
+**本工具不兼容旧版 JSON，也不做自动改写**：遇到旧格式会直接报错退出（退出码 1），
+不会落盘半套环境。报错会指出具体字段与改法，照着改即可：
+
+| 旧写法 | 改成 | 说明 |
+|---|---|---|
+| `host_keys[].alias`: 自定义名（如 `my-vm`） | `"alias": "target"` | 别名只认 `target` / `transit` / `github` |
+| `hosts.target` / `host_keys` 里区分多台机器 | 目标机条目可加 `"hostname"` / `"port"` | 用它们指向另一台机器（同机多隧道时钉扎不同指纹） |
+| `hosts.<自定义>.key`: 不存在的密钥名 | 与本文件 `ssh_keys[].name` 完全一致 | 写错以前只会在 `ssh` 时报 `identity file not accessible` |
+
+改完重新 `arena import` 即可幂等覆盖。仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
+
 ```bash
 arena check     # 期望：[OK] 可达：<主机名> <用户>
 ```

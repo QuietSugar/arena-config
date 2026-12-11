@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -137,7 +138,61 @@ func Parse(data []byte) (*Secrets, error) {
 	if s.Tooling.DefaultRemoteRoot == "" {
 		s.Tooling.DefaultRemoteRoot = DefaultRemoteRoot
 	}
+	if err := s.validateRefs(); err != nil {
+		return nil, err
+	}
 	return &s, nil
+}
+
+// validateRefs 校验 JSON 内部引用自洽。这些错误以前要到很久以后才暴露：
+// hosts.*.key 指向不存在的 key → ssh 报 "identity file not accessible"；
+// host_keys[].alias 写成旧格式的自定义别名 → 条目被静默丢弃 → known_hosts 为空 →
+// 一律报 "Host key verification failed"。**不兼容旧格式，不等于可以静默降级**：
+// 这里在导入时就带着改法报错，绝不落盘半套环境。
+func (s *Secrets) validateRefs() error {
+	names := map[string]bool{}
+	for _, k := range s.SSHKeys {
+		names[k.Name] = true
+	}
+	type keyRef struct{ path, name string }
+	refs := []keyRef{
+		{"hosts.target.key", s.Hosts.Target.Key},
+		{"hosts.transit.key", s.Hosts.Transit.Key},
+	}
+	if g := s.Hosts.Github; g != nil {
+		refs = append(refs, keyRef{"hosts.github.key", g.Key})
+	}
+	for _, r := range refs {
+		if !names[r.name] {
+			return fmt.Errorf("%s 指向不存在的密钥 %q —— ssh_keys 里只有：%s；"+
+				"请改成其中一个名字（文件名必须与 ssh_keys[].name 完全一致）",
+				r.path, r.name, strings.Join(sortedNames(names), ", "))
+		}
+	}
+	for i, hk := range s.HostKeys {
+		switch hk.Alias {
+		case TargetAlias, TransitAlias, GithubAlias:
+			continue
+		}
+		hint := ""
+		if hk.Alias == "" {
+			hint = "（该字段缺失）"
+		}
+		return fmt.Errorf("host_keys[%d].alias = %q 不是合法别名%s —— 单目标模型只接受 "+
+			"target / transit / github，不再支持自定义别名；"+
+			"旧格式请改写：目标机条目用 \"alias\": \"target\"（目标机换了机器时，另加 hostname/port 指定入口）",
+			i, hk.Alias, hint)
+	}
+	return nil
+}
+
+func sortedNames(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // TargetKeyAlias 返回 target 主机公钥对应的 known_hosts 主机名：
