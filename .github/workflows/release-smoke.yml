@@ -80,6 +80,8 @@ jobs:
 
       - name: 诊断安装结果（失败时也留证据）
         if: always()
+        # macOS runner 的默认 shell 是 sh，不是 bash —— 不能用 $() 之外的 bash 特性。
+        shell: bash
         # 本开发环境的 Actions 运行日志被重定向到 blob 存储、沙箱取不到；
         # 而 Annotation（core.setFailed 写出的错误）走 API 可取，所以一并写进去。
         run: |
