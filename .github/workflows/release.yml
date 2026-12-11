@@ -22,3 +22,14 @@ jobs:
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # 构建完立刻端到端验一遍（干净 runner 上真的装一次）。
+  # 不能靠 release-smoke 的 `release: published` 触发器：本 workflow 用 GITHUB_TOKEN
+  # 创建 Release，而 token 产生的事件不会再触发其他 workflow。
+  smoke:
+    needs: goreleaser
+    uses: ./.github/workflows/release-smoke.yml
+    with:
+      tag: ${{ github.ref_name }}
+    permissions:
+      contents: read
