@@ -54,8 +54,16 @@ else
   done
 fi
 if [ -n "$TUNNEL_ENV" ]; then
+  # 记下命令行/环境里显式给过的值：配置文件不得覆盖它们（否则
+  # `REMOTE_PORT=2210 ./tunnel-reverse.sh start` 会静默变成文件里的端口）。
+  _env_B_USER="${B_USER-}"; _env_B_HOST="${B_HOST-}"
+  _env_REMOTE_PORT="${REMOTE_PORT-}"; _env_LOCAL_TARGET="${LOCAL_TARGET-}"
   # shellcheck disable=SC1090
   . "$TUNNEL_ENV"
+  [ -n "$_env_B_USER" ] && B_USER="$_env_B_USER"
+  [ -n "$_env_B_HOST" ] && B_HOST="$_env_B_HOST"
+  [ -n "$_env_REMOTE_PORT" ] && REMOTE_PORT="$_env_REMOTE_PORT"
+  [ -n "$_env_LOCAL_TARGET" ] && LOCAL_TARGET="$_env_LOCAL_TARGET"
 fi
 
 B_USER="${B_USER:-root}"
@@ -104,6 +112,18 @@ is_our_tunnel() {
   esac
 }
 
+# arena_target_port：arena 认为 target 用的是哪个端口（ssh -G 解析 ~/.ssh/config，
+# 回退到 ~/.arena-secrets/secrets.json 的 hosts.target.port）。
+# 隧道端口必须与它一致，否则沙箱经 ProxyJump 会连到没人监听的入口。
+arena_target_port() {
+  local port
+  port="$(ssh -G "${ARENA_PROBE_ALIAS:-target}" 2>/dev/null | awk 'tolower($1)=="port"{print $2; exit}')"
+  if [ -n "$port" ]; then echo "$port"; return 0; fi
+  local p="${HOME}/.arena-secrets/secrets.json"
+  [ -r "$p" ] || return 1
+  tr -d '\n' <"$p" | sed -n 's/.*"target"[^}]*"port"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p'
+}
+
 # port_listening：中转机侧的 127.0.0.1:<REMOTE_PORT> 现在有没有 sshd 在听。
 # 用 -W 走同一个 ProxyJump 通道发一个 ssh 级 ping：ExitOnForwardFailure 会先把
 # 转发失败报出来（否则 -W 会一路跑到目标机）。成功 = 0。
@@ -145,6 +165,13 @@ ssh_cmd() {
 precheck() {
   if [ "$B_HOST" = "<中转机>" ] || [ -z "$B_HOST" ]; then
     echo "缺 B_HOST：请配置 $HOME/.config/arena/tunnel.env 或传 B_HOST=... （当前配置来源：${CONFIG_SRC}）" >&2
+    return 1
+  fi
+  # 隧道端口必须与 arena 的 target 端口一致（配套关系：tunnel.env ↔ secrets.json / ssh config）。
+  local want
+  if want="$(arena_target_port)" && [ -n "$want" ] && [ "$want" != "$REMOTE_PORT" ]; then
+    echo "端口不一致：隧道 REMOTE_PORT=$REMOTE_PORT，而 arena 的 target 端口是 $want。" >&2
+    echo "  两者必须相同：改 tunnel.env 的 REMOTE_PORT，或重新导入 secrets.json（hosts.target.port）。" >&2
     return 1
   fi
   return 0
@@ -305,6 +332,14 @@ do_config() {
     echo "状态         = running (pid $pid)"
   else
     echo "状态         = stopped"
+  fi
+  local want; want="$(arena_target_port 2>/dev/null)"
+  if [ -z "$want" ]; then
+    echo "arena 端口    = 未导入（先 arena import）"
+  elif [ "$want" = "$REMOTE_PORT" ]; then
+    echo "arena 端口    = $want（与隧道一致 ✔）"
+  else
+    echo "arena 端口    = $want（与隧道 $REMOTE_PORT 不一致 ✘）"
   fi
   if wpid=$(current_watch_pid); then echo "看护         = running (pid $wpid)"; else echo "看护         = 未运行"; fi
   return 0
