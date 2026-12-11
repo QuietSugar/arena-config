@@ -35,11 +35,13 @@ type subcommand struct {
 var commands = []subcommand{
 	{"probe", "探明当前环境的出网能力（GitHub 22/443、HTTPS、TLS 证书签发者），不依赖任何私钥", runProbe},
 	{"check", "连通性判定：如实转述 ssh 报错并给出处置建议，支持 --json", runCheck},
-	{"import", "把 secrets.json 变成可用环境（密钥/ssh config/known_hosts/派生配置/钩子）", runImport},
+	{"import-server", "server 端：把 server.json 变成可用环境（中转机 SSH/隧道参数/只读诊断）", runImportServer},
+	{"import-client", "client 端：把 client.json 变成可用环境（密钥/ssh config/known_hosts/派生配置）", runImportClient},
 	{"bootstrap", "环境自检与自动修复（git 配置/权限/自更新/工具/连通），支持 --json", runBootstrap},
 	{"scan", "泄露审计：工作区 + 全历史 + 不可达对象 + 文件名 + 元数据，支持 --json 与 --remote", runScan},
 	{"sync", "代码同步：pull/push/diff/status/run/ssh（rsync over ssh，远端路径可省略）", runSync},
 	{"env", "环境概况：别名/默认同步路径/是否配了 GitHub（不输出任何机密内容），支持 --json", runEnv},
+	{"server", "server 端运维：tunnel start|stop|restart|status|run、doctor（中转机只读诊断）", runServer},
 }
 
 func main() {

@@ -62,7 +62,7 @@ func loadSettings() settings {
 			s.targetPort = n
 		}
 	}
-	// env.sh 里没有端口时（老版本 import 生成的 env.sh），回退读 secrets.json。
+	// env.sh 里没有端口时（老版本生成的 env.sh），回退读 client.json。
 	// 只读端口这一个字段，绝不把密钥内容带进内存里的其他位置。
 	if s.targetPort == 0 {
 		s.targetPort = targetPortFromSecrets()
@@ -73,7 +73,7 @@ func loadSettings() settings {
 // targetPortFromSecrets 从 ~/.arena-secrets/secrets.json 读 hosts.target.port。
 // 读不到或解析失败都返回 0（调用方据此退化到通用说法），不报错、不影响主流程。
 func targetPortFromSecrets() int {
-	p := filepath.Join(os.Getenv("HOME"), ".arena-secrets", "secrets.json")
+	p := filepath.Join(os.Getenv("HOME"), ".arena-secrets", "client.json")
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return 0

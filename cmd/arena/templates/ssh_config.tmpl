@@ -1,11 +1,12 @@
-# 由 arena import 从 secrets.json 渲染生成 —— 不要直接改这个文件。
-# 要改配置请改 cmd/arena/templates/ssh_config.tmpl，然后重新运行 arena import。
+# 由 arena import-client 从 client.json 渲染生成 —— 不要直接改这个文件。
+# 要改配置请改 cmd/arena/templates/ssh_config.tmpl，然后重新运行 arena import-client。
 #
-# 占位符全部来自 secrets.json，仓库里不含任何真实主机信息。
+# 占位符全部来自 client.json；仓库里不含任何真实主机信息。
+# 注意：这里只有"经中转机跳到 127.0.0.1:<端口>"——真实目标机是 server 端的秘密。
 
 # ===== 目标机（唯一通道：ProxyJump 经中转机 22）=====
 # 目标机在 NAT 后面，经反向隧道暴露为中转机上的 127.0.0.1:<PORT>。
-# 需要沙箱能出网 22；中转机只做转发，不登录、不执行命令、不探测（见 AGENTS.md）。
+# 需要沙箱能出网 22；中转机只做转发 —— client 侧不登录中转机、不探测、不排查。
 Host {{TARGET_ALIAS}}
     HostName {{TARGET_HOSTNAME}}
     Port {{TARGET_PORT}}
@@ -27,6 +28,7 @@ Host {{TARGET_ALIAS}}
 # ⚠️ 不要直接 ssh 到它执行命令，不要读写它的文件，不要探测它。
 Host {{TRANSIT_ALIAS}}
     HostName {{TRANSIT_HOST}}
+    Port {{TRANSIT_PORT}}
     User {{TRANSIT_USER}}
     IdentityFile {{SSH_DIR}}/{{TRANSIT_KEY}}
     IdentitiesOnly yes
@@ -37,7 +39,7 @@ Host {{TRANSIT_ALIAS}}
     SessionType none
 
 # ===== 代码托管（Deploy Key，走 443）=====
-# —— 以下 GitHub 块仅在 secrets.json 提供 hosts.github 时渲染。
+# —— 以下 GitHub 块仅在 client.json 提供 github 时渲染。
 #    未提供时整块删除，导入会提示"需要 git 时请补上"。
 {{GITHUB_START}}
 Host {{GITHUB_ALIAS}}

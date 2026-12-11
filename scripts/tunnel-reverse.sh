@@ -49,7 +49,10 @@ TUNNEL_ENV="${ARENA_TUNNEL_ENV:-}"
 if [ -n "$TUNNEL_ENV" ]; then
   [ -f "$TUNNEL_ENV" ] || { echo "ARENA_TUNNEL_ENV 指向的文件不存在：$TUNNEL_ENV" >&2; exit 1; }
 else
-  for cand in "$HOME/.config/arena/tunnel.env" "$(dirname "$0")/tunnel.env"; do
+  # 重构后 server 端的配置由 arena import-server 写到 ~/.arena-secrets/server.env；
+  # 前两项保留给迁移期/手写配置。
+  for cand in "$HOME/.config/arena/tunnel.env" "$(dirname "$0")/tunnel.env" \
+              "$HOME/.arena-secrets/server.env"; do
     [ -f "$cand" ] && { TUNNEL_ENV="$cand"; break; }
   done
 fi
@@ -64,6 +67,12 @@ if [ -n "$TUNNEL_ENV" ]; then
   [ -n "$_env_B_HOST" ] && B_HOST="$_env_B_HOST"
   [ -n "$_env_REMOTE_PORT" ] && REMOTE_PORT="$_env_REMOTE_PORT"
   [ -n "$_env_LOCAL_TARGET" ] && LOCAL_TARGET="$_env_LOCAL_TARGET"
+  # server.env 用的是 ARENA_SERVER_* 前缀，映射到本脚本的变量名（仍不覆盖显式环境变量）。
+  [ -n "${ARENA_SERVER_TRANSIT_HOST-}" ] && [ -z "$_env_B_HOST" ] && B_HOST="$ARENA_SERVER_TRANSIT_HOST"
+  [ -n "${ARENA_SERVER_TRANSIT_PORT-}" ] && [ -z "${B_PORT-}" ] && B_PORT="$ARENA_SERVER_TRANSIT_PORT"
+  [ -n "${ARENA_SERVER_TRANSIT_USER-}" ] && [ -z "$_env_B_USER" ] && B_USER="$ARENA_SERVER_TRANSIT_USER"
+  [ -n "${ARENA_SERVER_REMOTE_PORT-}" ] && [ -z "$_env_REMOTE_PORT" ] && REMOTE_PORT="$ARENA_SERVER_REMOTE_PORT"
+  [ -n "${ARENA_SERVER_LOCAL_TARGET-}" ] && [ -z "$_env_LOCAL_TARGET" ] && LOCAL_TARGET="$ARENA_SERVER_LOCAL_TARGET"
 fi
 
 B_USER="${B_USER:-root}"

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/QuietSugar/arena-config/internal/secrets"
+	"github.com/QuietSugar/arena-config/internal/roleconfig"
 )
 
 // chdirHome 让 runEnv 读到指定的 HOME（env 命令按 $HOME 找 .ssh / .arena-secrets）。
@@ -50,7 +50,7 @@ func TestEnvImportedWithGithub(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(sshDir, "config"), []byte(cfg), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(secDir, "secrets.json"), []byte("{}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(secDir, "client.json"), []byte("{}"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(sshDir, "known_hosts"), []byte("x\n"), 0o600); err != nil {
@@ -65,5 +65,5 @@ func TestEnvImportedWithGithub(t *testing.T) {
 	if !envHasGithub(cfg) {
 		t.Error("应识别出 github")
 	}
-	_ = secrets.GithubAlias
+	_ = roleconfig.GithubAlias
 }

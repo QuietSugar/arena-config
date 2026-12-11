@@ -18,7 +18,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/QuietSugar/arena-config/internal/secrets"
+	"github.com/QuietSugar/arena-config/internal/roleconfig"
 )
 
 type envResult struct {
@@ -56,23 +56,23 @@ func runEnv(args []string) int {
 	secDir := filepath.Join(home, ".arena-secrets")
 
 	res := envResult{
-		TargetAlias:  secrets.TargetAlias,
-		TransitAlias: secrets.TransitAlias,
+		TargetAlias:  roleconfig.TargetAlias,
+		TransitAlias: roleconfig.TransitAlias,
 	}
 	env := parseExportsFile()
 	if v := env["ARENA_DEFAULT_REMOTE_ROOT"]; v != "" {
 		res.DefaultRemote = v
 	} else {
-		res.DefaultRemote = secrets.DefaultRemoteRoot
+		res.DefaultRemote = roleconfig.DefaultRemoteRoot
 	}
 	if b, err := os.ReadFile(filepath.Join(sshDir, "config")); err == nil {
 		res.HasConfig = true
 		res.HasGithub = envHasGithub(string(b))
 		if res.HasGithub {
-			res.GithubAlias = secrets.GithubAlias
+			res.GithubAlias = roleconfig.GithubAlias
 		}
 	}
-	if st, err := os.Stat(filepath.Join(secDir, "secrets.json")); err == nil && !st.IsDir() {
+	if st, err := os.Stat(filepath.Join(secDir, "client.json")); err == nil && !st.IsDir() {
 		res.Imported = true
 	}
 	if entries, err := os.ReadDir(sshDir); err == nil {
@@ -133,7 +133,7 @@ func runEnv(args []string) int {
 // envHasGithub 判断 ssh config 里是否真的存在 "Host github" 行（避免前缀误判）。
 func envHasGithub(cfg string) bool {
 	for _, line := range strings.Split(cfg, "\n") {
-		if strings.TrimSpace(line) == "Host "+secrets.GithubAlias {
+		if strings.TrimSpace(line) == "Host "+roleconfig.GithubAlias {
 			return true
 		}
 	}
@@ -142,18 +142,18 @@ func envHasGithub(cfg string) bool {
 
 // knownHostsActors 把 known_hosts 的存在情况翻译成角色名（不输出主机名/指纹）。
 func knownHostsActors(hasGithub bool) []string {
-	out := []string{secrets.TargetAlias, secrets.TransitAlias}
+	out := []string{roleconfig.TargetAlias, roleconfig.TransitAlias}
 	if hasGithub {
-		out = append(out, secrets.GithubAlias)
+		out = append(out, roleconfig.GithubAlias)
 	}
 	return out
 }
 
 func importedMsg(ok bool) string {
 	if ok {
-		return "已导入（~/.arena-secrets/secrets.json 存在）"
+		return "已导入（~/.arena-secrets/client.json 存在）"
 	}
-	return "未导入：先运行 arena import（secrets.json 由供方单独交付）"
+	return "未导入：先运行 arena import-client（client.json 由供方单独交付）"
 }
 
 func statusTag(ok bool) string {

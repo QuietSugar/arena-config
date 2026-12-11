@@ -28,7 +28,7 @@ func TestEmbeddedTemplatesRenderClean(t *testing.T) {
 		{"SSH_DIR", "/home/x/.ssh"}, {"TARGET_ALIAS", "vm"}, {"TARGET_HOSTNAME", "127.0.0.1"},
 		{"TARGET_PORT", "2222"}, {"TARGET_USER", "dev"}, {"TARGET_HOST_KEY_ALIAS", "k"},
 		{"TARGET_KEY", "id_ed25519"}, {"TRANSIT_ALIAS", "transit"}, {"TRANSIT_HOST", "203.0.113.10"},
-		{"TRANSIT_USER", "root"}, {"TRANSIT_KEY", "id_ed25519"}, {"GITHUB_ALIAS", "github"},
+		{"TRANSIT_PORT", "22"}, {"TRANSIT_USER", "root"}, {"TRANSIT_KEY", "id_ed25519"}, {"GITHUB_ALIAS", "github"},
 		{"GITHUB_SSH_HOST", "ssh.github.com"}, {"GITHUB_PORT", "443"}, {"GITHUB_USER", "git"},
 		{"GITHUB_KEY", "github_deploy"},
 	}

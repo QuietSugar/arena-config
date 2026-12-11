@@ -48,12 +48,12 @@
 | 路径 | 职责 |
 |---|---|
 | `scripts/install-arena.sh` | **冷启动入口**：从 GitHub Release 下载 `arena` 二进制并做 sha256 校验，装到 `~/bin` |
-| `scripts/tunnel-reverse.sh` | **内网侧**（目标机所在内网机器上跑）：建立/守护 `ssh -R` 反向隧道，自动读同目录 `tunnel.env` |
-| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 / `env` 环境概况。`import` 是**主入口**：`secrets.json` → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`。幂等，`--print-schema` 打印 JSON 结构说明 |
-| `internal/secrets/` | secrets.json 的解析校验、密钥配对、known_hosts 哈希（HMAC-SHA1，与 ssh-keygen -H 逐字节一致） |
+| `scripts/tunnel-reverse.sh` | **server 端备用**：只做 `ssh -R` 启停/看护；正式入口是 `arena server tunnel`，本脚本保留给无二进制场景 |
+| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 / `env` 环境概况。两个入口互不复用：`import-server`（server.json → 中转机 SSH/隧道参数/只读诊断）、`import-client`（client.json → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`）。`arena server tunnel start|stop|status|run` 管隧道，`arena server doctor` 做中转机只读诊断 |
+| `internal/roleconfig/` | **两套互不复用的角色配置**：`ServerSecrets`(server.json) / `ClientSecrets`(client.json)，各自的解析校验、密钥配对、known_hosts 哈希（与 ssh-keygen -H 逐字节一致） |
 | `arena scan` | **泄露审计**：工作区 + git 全历史 + 不可达对象 + 敏感文件名 + 提交元数据（`--remote` 顺带查远端） |
 | `hooks/pre-commit` | 提交前拦截机密（敏感文件名 + 通用特征 + 本环境专属模式） |
-| `cmd/arena/templates/` | 带 `{{占位符}}` 的 ssh config 与 AGENTS.local 模板（go:embed 内嵌进二进制），由 arena import 用 secrets.json 渲染 |
+| `cmd/arena/templates/` | 带 `{{占位符}}` 的 ssh config 与 AGENTS.local 模板（go:embed 内嵌进二进制），由 `arena import-client` 用 client.json 渲染 |
 | `docs/` | `architecture.md`（链路怎么搭、怎么排障）、`file-sync-workflow.md`（rsync 工作流与踩坑）、`secrets-handling.md`（机密存取与泄漏处置） |
 
 运行时派生文件（全部**不进仓库**，由 `.gitignore` 排除）：`AGENTS.local.md`、`secrets.json`、
@@ -106,18 +106,22 @@ arena check                                      # 3. 确认连通
 `StrictHostKeyChecking yes` 一直开着。指纹变了 = 要么对方重装，要么有人在中间。
 **停下，报告，等用户决定。** 不要 `-o StrictHostKeyChecking=no`，不要删 known_hosts。
 
-### ③½ 单目标模型与私密数据放置
+### ③½ 双角色模型与私密数据放置
 
-- **同一时刻只连一个目标机**：ssh 别名固定为 `target`/`transit`（GitHub 可选），secrets.json 不写 alias。
-  **"单目标"不意味着目标机同一台**：换机器 = 改 secrets.json 的 `hosts.target`/`host_keys`
-  与 `tunnel.env` 的 `LOCAL_TARGET`/`REMOTE_PORT`，然后重新 `arena import`。
-  同一隧道入口也允许换机器：`host_keys` 里对 `alias=target` 显式写 `hostname`/`port` 即可。
-- **公开仓只放模板**；真实值放**私有仓** `…/data/config/arena/`：`secrets.json`、`tunnel.env`、`notes.md`。
-- `tunnel-reverse.sh` 会自动 source 同目录 `tunnel.env`（值不在公开仓）。
+**server 端与 client 端各一份 JSON、各一个命令、各一个结构体，互不复用。**
+
+| 角色 | 在哪台机器 | 命令 | 配置 | 知道什么 |
+|---|---|---|---|---|
+| **server** | 能连到目标机、也能出网到中转机的那台 | `arena import-server` / `arena server tunnel …` | `server.json` | 中转机登录、**真实转发目标** `local_target`、**权威端口** `remote_port`、可选只读诊断账号 |
+| **client** | 沙箱 | `arena import-client` | `client.json` | 中转机、`target.hostname`（**必须是 127.0.0.1**）、`target.port`、两把主机公钥 |
+
+- **client 绝不知道隧道内部**：`ParseClient` 直接拒绝非环回的 `target.hostname`；真实目标机只在 server.json。
+- **端口由 server 定**：`server.json.forward.remote_port` 是权威值，`client.json.target.port` 必须与之一致。
+- **schema 挡住混用**：`arena-server/1` 与 `arena-client/1` 互相导入会被解析层拒绝。
+- **两份配置都放私有仓** `…/data/config/arena/{server,client}.json`；公开仓只放模板。
 - `arena sync` 省略远端路径时落 `/tmp/arena`（故意选 /tmp，防止 `--delete` 误伤真实目录）。
-- `arena env` 用于向 agent 交付"非机密概况"（别名/默认路径/有无 GitHub），不输出私钥与 PAT。
-- **本节规则属例外保护**：`target`/`transit` 这类固定别名与 `default_remote_root=/tmp/arena` 是"非机密常量"，
-  可写入公开仓；但真实主机地址、密钥、`tunnel.env` 内容一律只在私有仓。
+- `arena env` 只输出非机密概况（别名/默认路径/有无 GitHub）。
+- 老的单份 `secrets.json` 已废弃；拆分用 `scripts/migrate-role-secrets.sh`。
 
 ### ④ 代码同步用 arena sync，不要用 ssh 写文件
 
@@ -153,7 +157,8 @@ go vet ./... && go test ./...
 go build -o bin/arena ./cmd/arena    # bin/ 已被 gitignore
 
 # 2. 不带机密的功能自测
-arena import --print-schema             # 应打印 schema 说明
+arena import-client --print-schema     # 应打印 client schema 说明
+arena import-server --print-schema     # 应打印 server schema 说明
 arena probe                             # 不需要任何私钥，可直接跑
 
 # 3. 提交前 / 推送前必跑（全历史泄露审计，退出码 = 问题数）

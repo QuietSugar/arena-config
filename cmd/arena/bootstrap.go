@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/QuietSugar/arena-config/internal/secrets"
+	"github.com/QuietSugar/arena-config/internal/roleconfig"
 )
 
 type bootItem struct {
@@ -115,7 +115,7 @@ func runBootstrap(args []string) int {
 	cleanStaleSockets(cmDir)
 	keyPath := resolveIdentityFile(sshDir, env["ARENA_TARGET_ALIAS"])
 	if keyPath == "" {
-		add("fail", "私钥不存在 → 请把 secrets.json 交给用户或从备份恢复，然后运行 arena import")
+		add("fail", "私钥不存在 → 请把 client.json 交给用户或从备份恢复，然后运行 arena import-client")
 	} else {
 		_ = os.Chmod(sshDir, 0o700)
 		entries, _ := os.ReadDir(sshDir)
@@ -132,7 +132,7 @@ func runBootstrap(args []string) int {
 		}
 		add("ok", "私钥权限 600")
 		if exp := env["ARENA_EXPECTED_PUBKEY"]; exp != "" {
-			if err := secrets.CheckExpectedPubkey(keyPath, exp); err != nil {
+			if err := roleconfig.CheckExpectedPubkey(keyPath, exp); err != nil {
 				add("fail", err.Error())
 			} else {
 				add("ok", "私钥与预期公钥匹配（"+filepath.Base(keyPath)+"）")

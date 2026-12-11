@@ -31,17 +31,30 @@ curl -fsSL https://raw.githubusercontent.com/QuietSugar/arena-config/master/scri
 
 ## 2. 第一次使用
 
-向目标机管理员索取一份 `secrets.json`（明文 JSON，含密钥与主机信息，**别到处粘贴**），然后：
+**先认清你的角色**——两端各有一份配置，互不复用：
+
+| 角色 | 在哪台机器 | 命令 | 需要什么 |
+|---|---|---|---|
+| **server** | 能连到目标机、也能出网到中转机 22 的那台 | `arena import-server` | `server.json`（中转机登录 + 真实转发目标 + 权威端口） |
+| **client** | 沙箱 | `arena import-client` | `client.json`（目标入口永远是 127.0.0.1:端口） |
 
 ```bash
-arena import --from-json /path/to/secrets.json   # 或：cat secrets.json | arena import --from-stdin
-arena env                                        # 环境概况（不输出任何机密内容）
+# client（沙箱里）
+arena import-client --from-json /path/to/client.json   # 或 --from-stdin
+arena env                                               # 环境概况（不输出任何机密内容）
+arena check
+
+# server（跑隧道的那台）
+arena import-server --from-json /path/to/server.json
+arena server tunnel start      # start|stop|restart|status|run
+arena server doctor            # 中转机只读诊断（需 server.json 配 diag）
 ```
 
-> 单目标模型：别名固定为 `target` / `transit`，指的是"同一时刻只连一个目标机"——
-> **目标机本身可以换**：改 secrets.json 的 `hosts.target`/`host_keys` 与 `tunnel.env`，重新导入即可。
-> `hosts.github` 是**可选块**（不提供时导入会提示"需要 git 时请补上"）；
-> sync 省略远端路径时默认落到 `/tmp/arena`（安全默认）。
+> - **client 看不到隧道内部**：client.json 的 `target.hostname` 必须是 `127.0.0.1`，
+>   真实目标机地址只存在于 server.json —— 解析层会直接拒绝非环回值。
+> - **端口由 server 决定**：`server.json.forward.remote_port` ↔ `client.json.target.port`。
+> - 从老的单份 `secrets.json` 迁移：`bash scripts/migrate-role-secrets.sh <旧文件> <输出目录>`。
+> - sync 省略远端路径时默认落到 `/tmp/arena`（安全默认，`--delete` 也只动这里）。
 
 导入会做：写密钥（含配对校验）→ 渲染 ssh 配置 → 生成哈希 known_hosts →
 写派生配置 → 启用 pre-commit 钩子 → 自安装到 `~/bin`。
@@ -109,6 +122,8 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 |---|---|
 | 目标机通不通 | `arena check [--json]` |
 | 环境概况（无需保密） | `arena env [--json]` |
+| server：起/停隧道 | `arena server tunnel start\|stop\|restart\|status` |
+| server：中转机诊断 | `arena server doctor` |
 | 沙箱被回收后恢复 | [先恢复 arena 自身执行位](#快照恢复急救)，再运行 `arena bootstrap` |
 | 把远端代码拉下来 | `arena sync pull [远端路径]`（省略路径默认 `/tmp/arena`） |
 | 看 push 会改什么 | `arena sync diff [远端路径]`（**push 前必看**） |
