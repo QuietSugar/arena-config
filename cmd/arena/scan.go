@@ -25,8 +25,10 @@ const genericPat = `BEGIN (RSA |OPENSSH |EC |DSA |PGP )?PRIVATE KEY|ssh-ed25519 
 	`-----BEGIN CERTIFICATE-----|` +
 	`(PASSWORD|PASSWD|SECRET|TOKEN|APIKEY|API_KEY)[[:space:]]*=[[:space:]]*[A-Za-z0-9]{8,}`
 
-// 规则文件自身含模式串：工作区扫描时对它们只用本环境专属模式（避免自己撞自己）。
+// 规则文件自身含模式串：工作区扫描时对它们只用本环境专属模式（避免自己撞自己）；
+// 没有本环境专属模式时**整文件跳过**（与 hooks/pre-commit 的 `[ -n "$pat" ] || continue` 同口径）。
 // 全历史扫描则直接排除它们在所有提交里的 blob（与 bash 版同口径，注释见下）。
+// scripts/secret-scan.sh 是历史遗留路径，已不在工作区，保留只为豁免旧提交里的 blob。
 var ruleFiles = []string{"hooks/pre-commit", "scripts/secret-scan.sh", "cmd/arena/scan.go"}
 
 type finding struct {
@@ -126,7 +128,10 @@ func runScan(args []string) int {
 			continue // 不存在 / 空 / 二进制（等价 grep -Iq . 的过滤）
 		}
 		pat := combined
-		if isRuleFile(f) && localOnly != nil {
+		if isRuleFile(f) {
+			// 规则文件里的模式串本身必然命中通用特征；只用本环境专属模式。
+			// 一份都没有时 pat 为 nil → 下面 continue 跳过该文件（不是漏检：
+			// 未导入环境时 SECRET_PAT 之外本就没有可查的东西，钩子也是这么做的）。
 			pat = localOnly
 		}
 		if pat == nil {

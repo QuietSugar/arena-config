@@ -3,14 +3,14 @@
 #
 # 为什么需要它：公开仓一旦推出去，历史就撤不回来了。靠记性不够，靠钩子才可靠。
 #
-# 启用：git config core.hooksPath hooks   （scripts/arena-import.sh 会自动设置）
+# 启用：git config core.hooksPath hooks   （arena import / arena bootstrap 会自动设置）
 # 跳过：git commit --no-verify            （仅在确知自己在做什么时）
 #
 # 检查项：
 #   ① 敏感文件名（密钥、凭据、本环境的 secrets.json / AGENTS.local.md 等）
 #   ② 暂存内容里的通用机密特征（私钥头、各类 token、云凭据）
 #   ③ 暂存内容里的**本环境专属**特征 —— 模式串来自 ~/.arena-secrets/secret-patterns
-#      （由 arena-import.sh 从 secrets.json 生成；公开仓里不含任何真实主机信息）
+#      （由 arena import 从 secrets.json 生成；公开仓里不含任何真实主机信息）
 set -u
 
 PATTERNS_FILE="$HOME/.arena-secrets/secret-patterns"

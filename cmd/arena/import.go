@@ -1,4 +1,4 @@
-// import —— 把一份 secrets.json 变成可用环境（Go 版，替代 scripts/arena-import.sh）。
+// import —— 把一份 secrets.json 变成可用环境（原 bash 版 scripts/arena-import.sh 已退役，功能并入本命令）。
 //
 // 职责与旧 bash 版一致：写密钥（带配对校验）、渲染 ssh config、生成 known_hosts
 // （主机名哈希）、env.sh / secret-patterns / AGENTS.local.md、启用 pre-commit 钩子、

@@ -295,7 +295,7 @@ func (sc *syncer) runScript(script string, scriptArgs []string) int {
 		return 1
 	}
 	fmt.Printf(">>> 远端执行：%s（参数：%s）\n", base, strings.Join(scriptArgs, " "))
-	remote := fmt.Sprintf("bash %s %s; rc=$?; rm -f %s; exit $rc", shellescape(rtmp), strings.Join(scriptArgs, " "), shellescape(rtmp))
+	remote := remoteRunCmd(rtmp, scriptArgs)
 	run := exec.Command("ssh", sc.host, remote)
 	run.Stdout, run.Stderr, run.Stdin = os.Stdout, os.Stderr, os.Stdin
 	if err := run.Run(); err != nil {
@@ -312,5 +312,28 @@ func runShell(name string, args ...string) (string, error) {
 	return string(b), err
 }
 
-// shellescape 单引号包裹（值里含单引号时换双引号转义，与 bashQuote 同策略）。
-func shellescape(s string) string { return bashQuote(s) }
+// remoteRunCmd 生成远端执行脚本的那一行命令。
+// 脚本参数逐个做**严格** shell 转义：run 的卖点就是"内容不经过任何一层 shell 解析"，
+// 值里带 $ / ` / \ / 空格 / 单引号都必须原样到达远端脚本，不能被远端 shell 展开。
+// 执行后无论成败都删临时脚本（exit $rc 保证透传退出码）。
+func remoteRunCmd(remotePath string, scriptArgs []string) string {
+	parts := make([]string, 0, len(scriptArgs)+1)
+	parts = append(parts, shQuote(remotePath))
+	for _, a := range scriptArgs {
+		parts = append(parts, shQuote(a))
+	}
+	return fmt.Sprintf("bash %s; rc=$?; rm -f %s; exit $rc",
+		strings.Join(parts, " "), shQuote(remotePath))
+}
+
+// shQuote 严格 POSIX 单引号转义：把每个单引号改写成 「引号-反斜杠-单引号-引号」，
+// 其余字符一律原样（含 $、反引号、反斜杠、双引号），不产生任何展开。
+// 与 bashQuote 的区别：bashQuote 在含单引号时退化成双引号，会产生展开；
+// 这里不退化，任何输入都得到"字面量"语义。
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// shellescape 严格转义后交给 shell 的路径/参数一律走 shQuote
+// （旧实现复用 bashQuote，含单引号时会退化成双引号并产生变量展开）。
+func shellescape(s string) string { return shQuote(s) }
