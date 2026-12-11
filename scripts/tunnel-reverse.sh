@@ -125,7 +125,7 @@ ssh_cmd() {
 
 precheck() {
   if [ "$B_HOST" = "<中转机>" ] || [ -z "$B_HOST" ]; then
-    echo "缺 B_HOST：请配置 $HOME/.config/arena/tunnel.env 或传 B_HOST=... （当前配置来源：$CONFIG_SRC）" >&2
+    echo "缺 B_HOST：请配置 $HOME/.config/arena/tunnel.env 或传 B_HOST=... （当前配置来源：${CONFIG_SRC}）" >&2
     return 1
   fi
   return 0

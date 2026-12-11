@@ -179,10 +179,17 @@ func stripLegacyBlock(rc string) string {
 }
 
 // selfInstall 把当前可执行文件装到 ~/bin/arena；已有不同版本先备份。
+//
+// 先问 os.Executable() 拿路径，但它在某些平台上会返回 /proc/self/exe 之类的符号路径，
+// 或者当前二进制已被删除/移动；读不到时退回读自身可执行文件（原地覆盖有风险），
+// 所以**读失败要如实报告**，不能让 import 在"装不上 arena"的情况下还打 ✅。
 func selfInstall() error {
 	self, err := os.Executable()
 	if err != nil {
-		return err
+		return fmt.Errorf("无法定位当前可执行文件：%w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(self); err == nil {
+		self = resolved
 	}
 	dst := filepath.Join(os.Getenv("HOME"), "bin", "arena")
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
@@ -190,18 +197,35 @@ func selfInstall() error {
 	}
 	cur, err := os.ReadFile(self)
 	if err != nil {
-		return err
+		return fmt.Errorf("读不到当前 arena 二进制（%s）：%w；用 install-arena.sh 重新安装", self, err)
+	}
+	if len(cur) == 0 {
+		return fmt.Errorf("当前 arena 二进制为空（%s）—— 不覆盖已有的 %s", self, dst)
 	}
 	if old, err := os.ReadFile(dst); err == nil && bytes.Equal(old, cur) {
-		return nil // 已一致
+		if err := os.Chmod(dst, 0o755); err != nil {
+			return fmt.Errorf("修正执行位失败（%s）：%w", dst, err)
+		}
+		return nil // 内容已一致，只确保可执行
 	}
 	if _, err := os.Stat(dst); err == nil {
 		_ = os.Rename(dst, fmt.Sprintf("%s.bak.%d", dst, time.Now().Unix()))
 	}
 	if err := os.WriteFile(dst, cur, 0o755); err != nil {
-		return err
+		return fmt.Errorf("写入 %s 失败：%w", dst, err)
 	}
-	return os.Chmod(dst, 0o755)
+	// 写完立刻确认：文件在、且可执行位正确（0644 的二进制用户跑不起来）
+	st, err := os.Stat(dst)
+	if err != nil {
+		return fmt.Errorf("安装后 %s 读不到：%w", dst, err)
+	}
+	if st.Size() != int64(len(cur)) {
+		return fmt.Errorf("安装后大小不符：期望 %d，实际 %d", len(cur), st.Size())
+	}
+	if err := os.Chmod(dst, 0o755); err != nil {
+		return fmt.Errorf("设置执行位失败（%s）：%w", dst, err)
+	}
+	return nil
 }
 
 // copyFile 便捷复制（保留内容不保留元数据）。
