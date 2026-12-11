@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -32,7 +35,13 @@ func sshRun(alias string, timeoutSec int, cmd string) (string, error) {
 type settings struct {
 	target  string
 	transit string
+	// targetPort 是 hosts.target.port：中转机上监听的端口（反向隧道入口）。
+	// 0 表示"配置里读不到"，调用方应给通用说法而不是猜一个数字。
+	targetPort int
 }
+
+// tunnelRemotePort 返回重建反向隧道该用的远端端口；读不到时返回 0。
+func (s settings) tunnelRemotePort() int { return s.targetPort }
 
 // loadSettings 从 ~/.arena-secrets/env.sh 读取别名与中转机（缺省值与 bash 版一致）。
 func loadSettings() settings {
@@ -48,7 +57,41 @@ func loadSettings() settings {
 	if v := m["ARENA_TRANSIT_HOST"]; v != "" {
 		s.transit = v
 	}
+	if v := m["ARENA_TARGET_PORT"]; v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			s.targetPort = n
+		}
+	}
+	// env.sh 里没有端口时（老版本 import 生成的 env.sh），回退读 secrets.json。
+	// 只读端口这一个字段，绝不把密钥内容带进内存里的其他位置。
+	if s.targetPort == 0 {
+		s.targetPort = targetPortFromSecrets()
+	}
 	return s
+}
+
+// targetPortFromSecrets 从 ~/.arena-secrets/secrets.json 读 hosts.target.port。
+// 读不到或解析失败都返回 0（调用方据此退化到通用说法），不报错、不影响主流程。
+func targetPortFromSecrets() int {
+	p := filepath.Join(os.Getenv("HOME"), ".arena-secrets", "secrets.json")
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return 0
+	}
+	var doc struct {
+		Hosts struct {
+			Target struct {
+				Port int `json:"port"`
+			} `json:"target"`
+		} `json:"hosts"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return 0
+	}
+	if doc.Hosts.Target.Port < 0 || doc.Hosts.Target.Port > 65535 {
+		return 0
+	}
+	return doc.Hosts.Target.Port
 }
 
 // parseExports 解析 env.sh 里的 export KEY='VALUE' 行。

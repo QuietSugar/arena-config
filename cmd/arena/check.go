@@ -54,7 +54,7 @@ func runCheck(args []string) int {
 	}
 
 	res.SSHError = strings.TrimRight(out, "\n")
-	res.Category, res.Advice = classify(out, s.transit)
+	res.Category, res.Advice = classifyWith(out, s)
 	if jsonOut {
 		emitJSON(res)
 	} else {
@@ -70,12 +70,16 @@ func runCheck(args []string) int {
 }
 
 // classify 把 ssh 报错映射成（类别, 该对用户说的话），与 bash 版同一张表。
+// classify 只为兼容旧调用保留：不传配置时端口未知，给通用说法（不再写死 2222）。
 func classify(stderr, transit string) (string, string) {
+	return classifyWith(stderr, settings{transit: transit})
+}
+
+func classifyWith(stderr string, s settings) (string, string) {
+	transit := s.transit
 	switch {
 	case containsAny(stderr, "Connection refused", "Connection closed", "banner exchange", "kex_exchange"):
-		return "tunnel", fmt.Sprintf(`连不上 —— 多半是反向隧道断了。
-        请用户在内网机器执行：ssh -R 2222:localhost:22 root@%s
-        修好后重试即可；不要自己找绕路方案，也不要去中转机上排查。`, transit)
+		return "tunnel", tunnelAdvice(transit, s.tunnelRemotePort())
 	case containsAny(stderr, "REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed"):
 		return "hostkey", `主机指纹与 known_hosts 不符。**停下来问用户**：可能对方重装，也可能有人在中间。
         绝对不要 ssh-keygen -R，也不要关 StrictHostKeyChecking。`
@@ -108,4 +112,23 @@ func emitJSON(v any) {
 		return
 	}
 	fmt.Println(string(b))
+}
+
+// tunnelAdvice 生成"重建反向隧道"的处置建议。
+//
+// 关键：`ssh -R <远端端口>:localhost:22` 里的**远端端口**必须与已导入配置的
+// hosts.target.port 一致（中转机上监听的端口），否则照抄会开到错端口、照样连不上。
+// 之前这里写死 2222，target 端口是 2224 时就给出了错命令。
+func tunnelAdvice(transit string, remotePort int) string {
+	if remotePort <= 0 {
+		// 配置里读不到端口：不猜具体数字，给通用说法
+		return fmt.Sprintf(`连不上 —— 多半是反向隧道断了。
+        请用户在内网机器重建反向隧道：ssh -R <中转机监听端口>:localhost:22 root@%s
+        （监听端口取自 secrets.json 的 hosts.target.port）
+        修好后重试即可；不要自己找绕路方案，也不要去中转机上排查。`, transit)
+	}
+	return fmt.Sprintf(`连不上 —— 多半是反向隧道断了。
+        请用户在内网机器执行：ssh -R %d:localhost:22 root@%s
+        （%d = secrets.json 里 hosts.target.port，即中转机上的监听端口）
+        修好后重试即可；不要自己找绕路方案，也不要去中转机上排查。`, remotePort, transit, remotePort)
 }

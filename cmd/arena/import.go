@@ -324,6 +324,7 @@ func envSh(s *secrets.Secrets, repoRoot string) string {
 		"# 由 arena import 生成 —— 供 shell 里 source",
 		"export ARENA_TARGET_ALIAS=" + bashQuote(secrets.TargetAlias),
 		"export ARENA_TRANSIT_HOST=" + bashQuote(s.Hosts.Transit.Host),
+		"export ARENA_TARGET_PORT=" + bashQuote(itoa(s.Hosts.Target.Port)),
 		"export DCUPSYNC_HOST=" + bashQuote(secrets.TargetAlias),
 		"export ARENA_DEFAULT_REMOTE_ROOT=" + bashQuote(s.Tooling.DefaultRemoteRoot),
 	}
