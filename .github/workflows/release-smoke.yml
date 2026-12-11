@@ -81,19 +81,25 @@ jobs:
       - name: 诊断安装结果（失败时也留证据）
         if: always()
         shell: bash
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
         # 本开发环境的 Actions 运行日志被重定向到 blob 存储、沙箱取不到；
         # 而 Annotation（core.setFailed 写出的错误）走 API 可取，所以一并写进去。
         run: |
           set -x
+          want="arena ${TAG#v}"
           echo "--- 目录 ---"
           ls -la "$RUNNER_TEMP/arena-smoke" || true
           echo "--- file ---"
           file "$RUNNER_TEMP/arena-smoke/arena" || true
           echo "--- 直接执行 ---"
-          "$RUNNER_TEMP/arena-smoke/arena" --version || echo "退出码=$?"
-          echo "--- /bin/echo 自检（区分 127 来源）---"
-          /bin/echo ok || true
-          echo "done"
+          out=$("$RUNNER_TEMP/arena-smoke/arena" --version 2>&1); rc=$?
+          echo "版本输出=[$out] 退出码=$rc 期望=[$want]"
+          if [ "$out" != "$want" ]; then
+            echo "::error::版本不一致：得到 [$out]，期望 [$want]，退出码 $rc"
+          else
+            echo "::notice::版本正确 [$out]"
+          fi
 
       - name: 校验版本与自检
         env:
