@@ -1,0 +1,94 @@
+name: release-smoke
+
+# 端到端冒烟：从零安装已发布的二进制，验证分发链路本身没坏。
+#
+# 为什么需要它：Release 页面资产齐全 ≠ 用户装得上。资产缺失、asset 名不匹配平台、
+# checksums.txt 与实际字节不符、latest 解析不到——这些只有真的走一遍安装才会暴露。
+# 本工作流在干净 runner 上做这件事（不依赖任何 secret，与用户走的路径一致）。
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要验证的 tag（留空 = 解析 latest）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: 解析版本
+        id: v
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -eu
+          tag="${INPUT_TAG:-${RELEASE_TAG:-}}"
+          if [ -z "$tag" ]; then
+            # 与 install-arena.sh 同一条路径：/releases/latest 的 302 Location
+            loc=$(curl -sSI "https://github.com/$GITHUB_REPOSITORY/releases/latest" \
+              | tr -d '\r' | grep -i '^location:' | tail -1 | cut -d: -f2- | tr -d ' \t')
+            tag="${loc##*/tag/}"
+          fi
+          case "$tag" in
+            v[0-9]*) ;;
+            *) echo "解析不到 tag（得到：'$tag'）" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "正在验证：$tag"
+
+      - name: 断言资产齐全
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          for os in linux darwin; do
+            for arch in amd64 arm64; do
+              f="arena_${TAG#v}_${os}_${arch}.tar.gz"
+              url="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$f"
+              # -I 跟随到资产存储，只看最终状态码（不下载整包）
+              code=$(curl -sSIL -o /dev/null -w '%{http_code}' "$url")
+              echo "$f → HTTP $code"
+              [ "$code" = "200" ] || { echo "资产不可下载：$f" >&2; exit 1; }
+            done
+          done
+
+      - name: 匿名安装（与用户同样的命令）
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          dir="$RUNNER_TEMP/arena-smoke"
+          mkdir -p "$dir"
+          script="$RUNNER_TEMP/install-arena.sh"
+          curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/scripts/install-arena.sh" -o "$script"
+          # 安装脚本自带 sha256 校验；这里只提供目录与版本
+          ARENA_INSTALL_DIR="$dir" ARENA_VERSION="$TAG" sh "$script"
+          echo "ARENA_BIN=$dir/arena" >> "$GITHUB_ENV"
+
+      - name: 校验版本与自检
+        env:
+          TAG: ${{ steps.v.outputs.tag }}
+        run: |
+          set -eu
+          got=$("$ARENA_BIN" --version)
+          want="arena ${TAG#v}"
+          echo "安装得到：$got（期望：$want）"
+          [ "$got" = "$want" ] || { echo "版本不符" >&2; exit 1; }
+
+          # 不需要任何密钥即可跑的命令：帮我们把二进制跑起来（能启动 = 架构与依赖都 OK）
+          "$ARENA_BIN" import --print-schema > /dev/null
+          "$ARENA_BIN" probe --json
+          echo "✅ $TAG 在 ${{ matrix.os }} 上可匿名安装并启动"
