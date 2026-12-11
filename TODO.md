@@ -12,4 +12,4 @@
 - [ ] Windows 构建：GoReleaser 加 `GOOS=windows`，install 脚本补 PowerShell 版
 - [ ] secrets.json 多 profile 支持（如 prod/staging 多环境一份 JSON 切换）
 - [ ] pre-commit 薄封装化：`arena scan --staged`（等 arena 二进制在各沙箱普及后再替换 bash 版钩子）
-- [ ] CI 增加端到端冒烟： Release 出来后自动跑 `install-arena.sh` + `arena probe --json` 验证分发链路
+- [x] CI 增加端到端冒烟：`.github/workflows/release-smoke.yml` —— Release 发布后与手动 dispatch 时，在 ubuntu/macos 干净 runner 上解析 tag、断言四个资产可下载、匿名跑 `install-arena.sh`、校验 `--version` 与 `probe --json`
