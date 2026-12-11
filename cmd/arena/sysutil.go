@@ -112,28 +112,70 @@ func normalizeKeyPerms(sshDir string) {
 	}
 }
 
-// writeBashrcBlock 幂等写入 PATH/KEY/VL 快捷变量（守卫串：arena-config：快捷变量）。
+// writeBashrcBlock 幂等写入 PATH/KEY/VL 快捷变量，并让新 shell 自动 source env.sh。
+//
+// 两个历史坑一起修：
+//   - env.sh 头注释写着"供 shell 里 source"，但从来没人 source 它 —— 那几行等于没生效；
+//   - VL 原来用 grep -oP，macOS 的 BSD grep 没有 -P，会静默退化成 "ssh target"。
+//
+// 幂等靠「块标记」：旧版本写的块会被整块替换（而不是再追加一份），
+// 因为标记串随版本变，按老办法只检测"是否已存在"会让老用户永远停在旧块上。
 func writeBashrcBlock() {
 	rc := filepath.Join(os.Getenv("HOME"), ".bashrc")
 	b, err := os.ReadFile(rc)
 	if err != nil {
 		return
 	}
-	if strings.Contains(string(b), "arena-config：快捷变量") {
-		return
-	}
-	block := `
-# arena-config：快捷变量（由 arena import 写入）
+	const begin = "# >>> arena-config：快捷变量（由 arena import 写入；重跑 import 会整块替换）"
+	const end = "# <<< arena-config：快捷变量"
+	block := begin + `
 export PATH="$HOME/bin:$PATH"          # ~/bin 跨快照保留；/usr/local/bin 会丢
-export KEY=~/.ssh/id_ed25519
-export VL="ssh $(grep -oP "ARENA_TARGET_ALIAS=.\K[^\x27]+" ~/.arena-secrets/env.sh 2>/dev/null || echo target)"
-`
-	f, err := os.OpenFile(rc, os.O_APPEND|os.O_WRONLY, 0o644)
+export KEY="$HOME/.ssh/id_ed25519"
+
+# 别名/中转机/默认同步路径由 arena import 写进 env.sh，这里 source 进来；文件不存在就跳过
+[ -r "$HOME/.arena-secrets/env.sh" ] && . "$HOME/.arena-secrets/env.sh"
+export VL="ssh ${ARENA_TARGET_ALIAS:-target}"
+` + end + "\n"
+
+	cur := stripLegacyBlock(string(b))
+	if i := strings.Index(cur, begin); i >= 0 {
+		rest := cur[i:]
+		if j := strings.Index(rest, end); j >= 0 {
+			cur = cur[:i] + rest[j+len(end):]
+		} else {
+			cur = cur[:i] // 老块没有结束标记：它一定是文件末尾那一段
+		}
+	}
+	cur = strings.TrimRight(cur, "\n")
+	if cur != "" {
+		cur += "\n"
+	}
+	if !strings.HasSuffix(cur, "\n") && cur != "" {
+		cur += "\n"
+	}
+	f, err := os.OpenFile(rc, os.O_WRONLY|os.O_TRUNC, 0o644)
 	if err != nil {
 		return
 	}
 	defer f.Close()
-	_, _ = f.WriteString(block)
+	_, _ = f.WriteString(cur + block)
+}
+
+// legacyBlockMarker 是 v0 时代写的块头（无结束标记、含 grep -oP）。
+const legacyBlockMarker = "# arena-config：快捷变量（由 arena import 写入）"
+
+// stripLegacyBlock 删掉老版本追加的整段快捷变量块（从旧标记到文件末尾，
+// 因为它当时总是追加在最后）；新块有自己的起止标记，不在此处理。
+func stripLegacyBlock(rc string) string {
+	i := strings.Index(rc, legacyBlockMarker)
+	if i < 0 {
+		return rc
+	}
+	// 新块标记里也包含这段前缀，若命中位置属于新块则不动。
+	if j := strings.Index(rc, "# >>> arena-config：快捷变量"); j >= 0 && i > j {
+		return rc
+	}
+	return rc[:i]
 }
 
 // selfInstall 把当前可执行文件装到 ~/bin/arena；已有不同版本先备份。
