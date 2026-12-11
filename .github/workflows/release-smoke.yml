@@ -5,8 +5,19 @@ name: release-smoke
 # 为什么需要它：Release 页面资产齐全 ≠ 用户装得上。资产缺失、asset 名不匹配平台、
 # checksums.txt 与实际字节不符、latest 解析不到——这些只有真的走一遍安装才会暴露。
 # 本工作流在干净 runner 上做这件事（不依赖任何 secret，与用户走的路径一致）。
+#
+# 注意 `release: published` 在我们这是**不会**自动触发的：Release 由 release.yml 里的
+# GITHUB_TOKEN 创建，而 token 产生的事件不会再去触发别的 workflow（GitHub 的老限制）。
+# 所以 release.yml 用 workflow_call 在构建完成后直接调它；`release` 触发器只是留着兜底
+# （将来若用别的身份发布，仍能自动跑）。
 
 on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "要验证的 tag（必填，由调用方传入）"
+        required: true
+        type: string
   release:
     types: [published]
   workflow_dispatch:
