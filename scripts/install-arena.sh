@@ -27,7 +27,7 @@ os="$(uname -s)"
 case "$os" in
   Darwin) os="darwin" ;;
   Linux) os="linux" ;;
-  *) echo "error: 不支持的系统：$os（仅 darwin/linux）" >&2; exit 1 ;;
+  *) echo "error: 不支持的系统：${os}（仅 darwin/linux）" >&2; exit 1 ;;
 esac
 
 arch="$(uname -m)"
@@ -65,7 +65,10 @@ base="https://github.com/$REPO/releases/download/$tag"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-echo "下载 arena $tag（$os/$arch）..."
+# 注意：sh 的变量名边界是**字节**判定。`$tag（` 里的全角括号（3 字节）会被并进变量名解析，
+# macOS 的 /bin/sh（bash 3.2）会因此报 "tag?: unbound variable"，而 GNU/Linux 多数 shell 不会。
+# 所以这里一律用 ${tag} 显式加花括号。
+echo "下载 arena ${tag}（${os}/${arch}）..."
 auth_curl -o "$tmp/$archive" "$base/$archive"
 auth_curl -o "$tmp/checksums.txt" "$base/checksums.txt"
 
@@ -73,7 +76,7 @@ cd "$tmp"
 # 先取出期望行再校验：管道里 grep 落空会把空 stdin 喂给校验器，sh 没有 pipefail 可能空过
 expected="$(grep " $archive\$" checksums.txt || true)"
 if [ -z "$expected" ]; then
-  echo "error: checksums.txt 里没有 $archive —— 中止" >&2
+  echo "error: checksums.txt 里没有 ${archive} —— 中止" >&2
   exit 1
 fi
 if command -v sha256sum >/dev/null 2>&1; then
@@ -93,7 +96,7 @@ mkdir -p "$INSTALL_DIR"
 cp arena "$INSTALL_DIR/arena"
 chmod 0755 "$INSTALL_DIR/arena"
 if [ ! -f "$INSTALL_DIR/arena" ]; then
-  echo "error: 安装后 $INSTALL_DIR/arena 不存在" >&2
+  echo "error: 安装后 ${INSTALL_DIR}/arena 不存在" >&2
   exit 1
 fi
 
