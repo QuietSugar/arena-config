@@ -14,6 +14,8 @@
 #   tunnel-reverse.sh status    # running / stopped（校验进程身份，不只看 PID 文件）
 #   tunnel-reverse.sh run       # 前台常驻（给 systemd/supervisor 用；退出即隧道断）
 #   tunnel-reverse.sh config    # 显示生效配置（不显示密钥）
+#   tunnel-reverse.sh watch start|stop|status
+#                               # 看护：断了自动重连（start 时 ENABLE_WATCH=1 会自动拉起）
 #
 # 配置查找顺序（先找到的生效，后面的不再读）：
 #   1) $ARENA_TUNNEL_ENV 指向的文件
@@ -29,6 +31,9 @@
 #   PIDFILE / LOGFILE    状态与日志路径（默认 $HOME/.cache/arena/tunnel-<端口>.pid
 #                        与 $HOME/.cache/arena/log/tunnel-<端口>.log）
 #   SSH_OPTS             追加给 ssh 的额外选项（可选）
+#   ENABLE_WATCH         1 = start 后自动拉起看护进程，隧道断了自动重连（默认 0）
+#   WATCH_INTERVAL       看护轮询间隔秒（默认 10）
+#   HANGUP_MAX           连续多少次"进程还在但端口不通"判定为假死并重启（默认 3）
 #
 # 退出码：0 = 成功（含幂等命中）；1 = 失败（起不来/状态异常/stop 时停不下来）；2 = 用法错误。
 set -u
@@ -99,6 +104,20 @@ is_our_tunnel() {
   esac
 }
 
+# port_listening：中转机侧的 127.0.0.1:<REMOTE_PORT> 现在有没有 sshd 在听。
+# 用 -W 走同一个 ProxyJump 通道发一个 ssh 级 ping：ExitOnForwardFailure 会先把
+# 转发失败报出来（否则 -W 会一路跑到目标机）。成功 = 0。
+port_listening() {
+  local alias="${ARENA_PROBE_ALIAS:-target}" out
+  out="$(ssh -o BatchMode=yes -o ConnectTimeout=8 -o ExitOnForwardFailure=yes \
+        -W 127.0.0.1:1 "${alias}" true 2>&1)"
+  # -W 连不上 127.0.0.1:1 是正常的（Channel open failure），但不该是"转发失败"。
+  case "$out" in
+    *"remote port forwarding failed"*) return 1 ;;
+    *) return 0 ;;
+  esac
+}
+
 current_pid() {
   [ -f "$PIDFILE" ] || return 1
   local pid
@@ -157,6 +176,7 @@ do_start() {
     echo "tunnel started (pid $pid, 127.0.0.1:${REMOTE_PORT} -> ${LOCAL_TARGET} via ${B_USER}@${B_HOST})"
     echo "config: $CONFIG_SRC"
     echo "log: $LOGFILE"
+    if [ "${ENABLE_WATCH:-0}" = "1" ]; then do_start_watch; fi
     return 0
   fi
   rm -f "$PIDFILE"
@@ -193,6 +213,86 @@ do_status() {
   return 1
 }
 
+# ---- 看护：隧道断了就重连 ----
+watch_pidfile() { echo "${PIDFILE%.pid}.watch.pid"; }
+
+current_watch_pid() {
+  local f; f="$(watch_pidfile)"
+  [ -f "$f" ] || return 1
+  local pid; pid="$(cat "$f" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { rm -f "$f"; return 1; }
+  # 确认是看护进程本身（不是被复用 PID 的无辜进程）
+  case "$(proc_cmdline "$pid")" in
+    *tunnel-reverse.sh*__watch*) echo "$pid"; return 0 ;;
+  esac
+  rm -f "$f"; return 1
+}
+
+do_watch_loop() {
+  local interval="${WATCH_INTERVAL:-10}" max="${HANGUP_MAX:-3}" fails=0 pid
+  echo "watch: 看护启动（间隔 ${interval}s，连续 ${max} 次假死即重启）" >&2
+  while :; do
+    sleep "$interval"
+    if ! pid=$(current_pid); then
+      echo "watch: 隧道不在，重新拉起" >&2
+      do_start >/dev/null 2>&1 || echo "watch: 拉起失败，稍后重试" >&2
+      fails=0
+      continue
+    fi
+    if port_listening; then
+      fails=0
+    else
+      fails=$((fails+1))
+      echo "watch: 端口不通（第 ${fails}/${max} 次）" >&2
+      if [ "$fails" -ge "$max" ]; then
+        echo "watch: 判定假死，重启隧道" >&2
+        do_stop >/dev/null 2>&1
+        do_start >/dev/null 2>&1
+        fails=0
+      fi
+    fi
+  done
+}
+
+do_watch_status() {
+  local pid
+  if pid=$(current_watch_pid); then echo "watch: running (pid $pid)"; return 0; fi
+  echo "watch: 未运行（隧道本身不自动重连）"
+  return 1
+}
+
+do_start_watch() {
+  if pid=$(current_watch_pid); then
+    echo "watch: already running (pid $pid)"
+    return 0
+  fi
+  setsid bash "${BASH_SOURCE[0]:-$0}" __watch </dev/null >>"${LOGFILE%.log}.watch.log" 2>&1 &
+  local wpid=$!
+  echo "$wpid" > "$(watch_pidfile)"
+  sleep 0.5
+  if kill -0 "$wpid" 2>/dev/null; then
+    echo "watch started (pid $wpid, 间隔 ${WATCH_INTERVAL:-10}s)"
+    return 0
+  fi
+  rm -f "$(watch_pidfile)"
+  echo "watch 启动失败" >&2
+  return 1
+}
+
+do_stop_watch() {
+  local pid
+  if pid=$(current_watch_pid); then
+    kill "$pid" 2>/dev/null
+    for _ in 1 2 3 4 5; do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+    kill -9 "$pid" 2>/dev/null
+    echo "watch stopped (was pid $pid)"
+  else
+    echo "watch: 未运行"
+  fi
+  rm -f "$(watch_pidfile)"
+  return 0
+}
+
 do_config() {
   echo "配置来源：$CONFIG_SRC"
   echo "B_USER       = $B_USER"
@@ -203,18 +303,28 @@ do_config() {
   echo "LOGFILE      = $LOGFILE"
   if pid=$(current_pid); then
     echo "状态         = running (pid $pid)"
-    return 0
+  else
+    echo "状态         = stopped"
   fi
-  echo "状态         = stopped"
+  if wpid=$(current_watch_pid); then echo "看护         = running (pid $wpid)"; else echo "看护         = 未运行"; fi
   return 0
 }
 
 case "${1:-}" in
   start)   do_start ;;
-  stop)    do_stop ;;
+  stop)    do_stop_watch; do_stop ;;
   restart) do_stop; do_start ;;
   status)  do_status ;;
   config)  do_config ;;
+  watch)
+    case "${2:-start}" in
+      start)  do_start; [ $? -eq 0 ] || exit 1; do_start_watch ;;
+      stop)   do_stop_watch ;;
+      status) do_watch_status ;;
+      *) echo "usage: $0 watch {start|stop|status}" >&2; exit 2 ;;
+    esac
+    ;;
+  __watch) do_watch_loop ;;
   run)
     precheck || exit 1
     if pid=$(current_pid); then
@@ -227,5 +337,5 @@ case "${1:-}" in
     ssh_cmd
     ;;
   -h|--help|help) usage_exit ;;
-  *) echo "usage: $0 {start|stop|restart|status|config|run}" >&2; exit 2 ;;
+  *) echo "usage: $0 {start|stop|restart|status|config|run|watch}" >&2; exit 2 ;;
 esac
