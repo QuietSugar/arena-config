@@ -153,6 +153,8 @@ func runScan(args []string) int {
 	if !jsonOut {
 		fmt.Println("== 3. 全历史对象扫描 ==")
 	}
+	// rev-list --all 覆盖 refs/heads/*、refs/tags/*、refs/remotes/* 与 HEAD：
+	// 也就是说 fetch 到本地的远端分支同样在审计范围内（--remote 会先 fetch）。
 	skipBlobs := map[string]bool{}
 	for _, c := range gitLines(root, "rev-list", "--all") {
 		for _, pf := range ruleFiles {
@@ -172,19 +174,13 @@ func runScan(args []string) int {
 			continue
 		}
 		total++
-		if out, err := runGit(root, "cat-file", "-p", sha); err == nil {
-			if m := matchSample(combined, []byte(out)); m != "" {
-				where := ""
-				if wl, err := runGit(root, "log", "--all", "--oneline", "--find-object="+sha); err == nil {
-					wl = strings.TrimSpace(wl)
-					if i := strings.Index(wl, "\n"); i >= 0 {
-						wl = wl[:i]
-					}
-					where = wl
-				}
-				bad("历史对象", sha[:12], "含机密特征（"+where+"）")
-				hHit++
-			}
+		out, err := runGit(root, "cat-file", "-p", sha)
+		if err != nil {
+			continue
+		}
+		if m := matchSample(combined, []byte(out)); m != "" {
+			bad("历史对象", sha[:12], "含机密特征（"+blobLocation(root, sha)+"）")
+			hHit++
 		}
 	}
 	if hHit == 0 && !jsonOut {
@@ -305,6 +301,8 @@ func runScan(args []string) int {
 				res.RemoteRefs = append(res.RemoteRefs, b)
 				info(fmt.Sprintf("%s（本地领先 %s 个提交）", b, strings.TrimSpace(ahead)))
 			}
+			// 注：fetch 下来的远端分支会以 refs/remotes/* 存在，而第 3 节的 rev-list --all
+			// 本身就覆盖它们 —— 所以"别人推上来的东西"在上面已经被审过了，这里不必重扫。
 		}
 	}
 
@@ -348,6 +346,19 @@ func humanDuration(d time.Duration) string {
 		return fmt.Sprintf("%.0f 小时", d.Hours())
 	}
 	return fmt.Sprintf("%.0f 分钟", d.Minutes())
+}
+
+// blobLocation 找一个 blob 最早出现在哪条提交里，供报错定位（找不到就返回空串）。
+func blobLocation(root, sha string) string {
+	wl, err := runGit(root, "log", "--all", "--oneline", "--find-object="+sha)
+	if err != nil {
+		return ""
+	}
+	wl = strings.TrimSpace(wl)
+	if i := strings.Index(wl, "\n"); i >= 0 {
+		wl = wl[:i]
+	}
+	return wl
 }
 
 func loadLocalPatterns() []string {
