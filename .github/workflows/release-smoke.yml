@@ -78,12 +78,22 @@ jobs:
           ARENA_INSTALL_DIR="$dir" ARENA_VERSION="$TAG" sh "$script"
           echo "ARENA_BIN=$dir/arena" >> "$GITHUB_ENV"
 
+      - name: 诊断安装结果（失败时也留证据）
+        if: always()
+        run: |
+          echo "--- 目录 ---"
+          ls -la "$RUNNER_TEMP/arena-smoke" || true
+          echo "--- file ---"
+          file "$RUNNER_TEMP/arena-smoke/arena" 2>/dev/null || true
+          echo "--- 直接执行 ---"
+          "$RUNNER_TEMP/arena-smoke/arena" --version 2>&1 || echo "（--version 失败，退出码 $?）"
+
       - name: 校验版本与自检
         env:
           TAG: ${{ steps.v.outputs.tag }}
         run: |
           set -eu
-          got=$("$ARENA_BIN" --version)
+          got=$("$ARENA_BIN" --version) || { echo "无法执行 arena（见上一步的诊断）" >&2; exit 1; }
           want="arena ${TAG#v}"
           echo "安装得到：$got（期望：$want）"
           [ "$got" = "$want" ] || { echo "版本不符" >&2; exit 1; }
