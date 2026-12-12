@@ -39,7 +39,6 @@ const serverSchemaDoc = `server.json 结构（arena-server/1）
   ],
   "transit": { "host": "<中转机>", "port": 22, "user": "<登录用户>", "key": "id_ed25519" },
   "forward": { "remote_port": 2224, "local_target": "localhost:22" },   // 或 <内网IP>:22
-  "diag":    { "user": "<只读诊断用户>", "key": "<诊断私钥名>" },        // 可选
   "host_keys": [
     { "key_type": "ssh-ed25519", "key_b64": "<中转机 host key>", "fingerprint": "SHA256:..." }
   ]
@@ -48,6 +47,6 @@ const serverSchemaDoc = `server.json 结构（arena-server/1）
 规则：
   * forward.remote_port 是权威值，client.json 的 target.port 必须与之一致
   * forward.local_target 是真实目标（client 永远看不到）
-  * diag 为 A 模型只读诊断账号；未配置时 arena server doctor 只能看 ssh 自身报错
+  * 中转机排查只允许 agent 交互式只读（ssh transit），程序不得在中转机上执行命令
 
 ⚠️ base64 不是加密；整份 JSON 是明文，泄漏即全部泄漏。`

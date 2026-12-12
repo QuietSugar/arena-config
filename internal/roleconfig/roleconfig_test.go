@@ -2,6 +2,7 @@ package roleconfig
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -11,7 +12,6 @@ const serverJSON = `{
   "ssh_keys": [{"name": "id_ed25519", "kind": "private", "mode": "600", "data_b64": "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0="}],
   "transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"},
   "forward": {"remote_port": 2224, "local_target": "192.168.1.50:22"},
-  "diag": {"user": "diag-ro", "key": "id_diag"},
   "host_keys": [{"key_type": "ssh-ed25519", "key_b64": "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="}]
 }`
 
@@ -37,8 +37,8 @@ func TestParseServer(t *testing.T) {
 	if s.Forward.RemotePort != 2224 || s.Forward.LocalTarget != "192.168.1.50:22" {
 		t.Errorf("forward 解析不对：%+v", s.Forward)
 	}
-	if s.Diag == nil || s.Diag.User != "diag-ro" {
-		t.Errorf("diag 解析不对：%+v", s.Diag)
+	if strings.Contains(string(mustJSON(s)), "diag") {
+		t.Error("diag 机制已废弃，不应出现在解析结果里")
 	}
 	if got := s.TunnelLine(); got != "127.0.0.1:2224:192.168.1.50:22" {
 		t.Errorf("TunnelLine = %q", got)
@@ -51,7 +51,6 @@ func TestParseServerRejects(t *testing.T) {
 		"缺 local_target":   strings.Replace(serverJSON, `"local_target": "192.168.1.50:22"`, `"local_target": ""`, 1),
 		"端口为 0":            strings.Replace(serverJSON, `"remote_port": 2224`, `"remote_port": 0`, 1),
 		"local_target 无冒号": strings.Replace(serverJSON, "192.168.1.50:22", "192.168.1.50", 1),
-		"diag 缺 user":      strings.Replace(serverJSON, `"user": "diag-ro"`, `"user": ""`, 1),
 		"指纹不符":             strings.Replace(serverJSON, `"key_b64": "AQE`, `"fingerprint": "SHA256:wrong", "key_b64": "AQE`, 1),
 	}
 	for name, js := range cases {
@@ -105,6 +104,20 @@ func TestParseClientRejects(t *testing.T) {
 			t.Errorf("%s：应报错但通过", name)
 		}
 	}
+}
+
+// diag 字段已废弃：旧 JSON 里带着它也不该报错（未知字段被忽略）。
+func TestServerIgnoresLegacyDiag(t *testing.T) {
+	js := strings.Replace(serverJSON, `"forward":`, `"diag": {"user": "x", "key": "y"},
+  "forward":`, 1)
+	if _, err := ParseServer([]byte(js)); err != nil {
+		t.Errorf("旧 JSON 里的 diag 应被忽略而不是报错：%v", err)
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
 }
 
 // 两种 schema 不能互相导入：这是"两份配置不混杂"的机制保证。

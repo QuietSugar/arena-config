@@ -22,7 +22,6 @@ server 跑在**能连到目标机、也能出网到中转机 22** 的那台机�
 | 2 | 能出网到**中转机 22** | 建反向隧道 |
 | 3 | 能连到**目标机** | `local_target` 那个地址 |
 | 4 | **一份 `server.json`** | 唯一机密载体，含中转机登录与真实目标，**不要贴进对话** |
-| 5 | （可选）中转机上的只读诊断账号 | `server.json` 的 `diag` 块；没有也能跑隧道，只是 `doctor` 用不了 |
 
 ---
 
@@ -93,7 +92,7 @@ ARENA_TUNNEL_ENV=/path/to/tunnel.env bash scripts/tunnel-reverse.sh start   # �
 
 ```bash
 arena server tunnel status        # 用 ControlMaster socket 问"这条连接还活着吗"
-arena server doctor               # 中转机只读诊断（需 server.json 配 diag）
+arena server doctor               # 本地判断：隧道健康 / 疑似假死
 ```
 
 隧道身份是 **ControlMaster socket**（`~/.cache/arena/tunnel-<port>.sock`），不是 PID 文件：
@@ -107,12 +106,12 @@ arena server doctor               # 中转机只读诊断（需 server.json 配 
 
 好处：不用猜 PID、不会误杀、能在假死时给出明确判断；同一条隧道重复 `start` 天然幂等。
 
-`arena server doctor` 会**先**用 `-O check` 判断隧道本身：
-- `Master running (pid=…)` → 隧道健康，再继续诊断中转机
-- 进程在但无应答 → **疑似假死**，直接建议 `arena server tunnel restart`
+`arena server doctor` 只用 `-O check` 判断隧道本身：
+- `Master running (pid=…)` → 隧道健康
+- 进程在但无应答 → **疑似假死**，建议 `arena server tunnel restart`
 - 没有隧道 → 建议先 `start`
 
-（这一步不需要 diag 账号，没配 diag 时也能用。）
+`doctor` **不会**在中转机上执行任何命令；它会打印要看的命令，由 agent 自己 ssh 进去只读查看。
 
 `doctor` 只跑白名单只读命令，绝不改中转机：
 
@@ -120,19 +119,17 @@ arena server doctor               # 中转机只读诊断（需 server.json 配 
 - `ss -ltn | grep :<remote_port>`（端口在不在听）
 - `ss -tn | grep -c :<remote_port>`（有没有实际连接）
 
-**没配 `diag` 时**：只能看 ssh 自身的报错（`~/.cache/arena/log/tunnel-<port>.log`）。
+### 中转机怎么查（agent 手工只读）
 
-### 中转机侧配合（由管理员一次性做好）
+程序**不**在中转机上执行命令。需要看中转机侧时，由**agent 自己** ssh 进去只读查看：
 
-建议给一个大权限受限的诊断账号，在它的 `authorized_keys` 里限制命令：
-
-```text
-command="ss -ltn; systemctl is-active sshd",no-port-forwarding,no-agent-forwarding,no-pty <公钥类型> <公钥体> <注释>
+```bash
+ssh -F ~/.ssh/server-config transit 'uptime; systemctl is-active sshd'
+ssh -F ~/.ssh/server-config transit 'ss -ltn | grep :2224; ss -tn | grep -c :2224'
 ```
 
-（`<公钥类型> <公钥体>` 就是诊断账号那把公钥整行；上面的 `command=` 前缀是限制，别漏。）
-
-然后把用户名与私钥名填进 `server.json` 的 `diag` 块，重新 `arena import-server`。
+允许：`cat` / `ls` / `ss` / `uptime` / `df` / `journalctl -n` 这类只读查看。
+禁止：改配置、重启服务、装东西、做端口扫描、把文件拷回。
 
 ---
 
@@ -141,7 +138,7 @@ command="ss -ltn; systemctl is-active sshd",no-port-forwarding,no-agent-forwardi
 ```bash
 arena server tunnel status      # 1. 本机隧道在不在
 tail -20 ~/.cache/arena/log/tunnel-*.log   # 2. ssh 自己说了什么
-arena server doctor             # 3. 中转机侧端口/sshd（需 diag）
+arena server doctor             # 3. 隧道是否假死（本地判断）
 arena server tunnel restart     # 4. 依次试重启
 ```
 
@@ -159,7 +156,7 @@ arena server tunnel restart     # 4. 依次试重启
 
 ## 6. 安全边界
 
-- **中转机只做转发**：不装软件、不改配置、不跑业务；诊断也只能走 `diag` 白名单。
+- **中转机只做转发**：不装软件、不改配置、不跑业务。程序不在上面执行命令；只在 agent 交互式只读排查时登录。
 - **server.json 是明文**：权限 600，不要贴进对话、不要进公开仓（放私有仓）。
 - **真实目标机地址只在 server 端**：`forward.local_target`；client.json 里永远看不到。
 - **端口的权威在 server**：`forward.remote_port` 改了必须同步让 client 改 `target.port`。

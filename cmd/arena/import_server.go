@@ -110,9 +110,6 @@ func runImportServer(args []string) int {
 		s.Forward.RemotePort, s.Forward.LocalTarget, s.Transit.User, s.Transit.Host)
 	fmt.Println("   下一步：arena server tunnel start（或 systemd 拉 arena server tunnel run）")
 	fmt.Printf("   ⚠️ client.json 的 target.port 必须等于 %d（由 server 决定）\n", s.Forward.RemotePort)
-	if s.Diag == nil {
-		fmt.Println("   ℹ️ 未配置 diag：arena server doctor 将只能看 ssh 自身报错")
-	}
 	if doCheck {
 		fmt.Println()
 		fmt.Println("== server 自检 ==")
@@ -134,16 +131,6 @@ func serverSSHConfig(s *roleconfig.ServerSecrets, sshDir string) string {
 	b.WriteString("    IdentitiesOnly yes\n    BatchMode yes\n    ConnectTimeout 15\n")
 	// 不写 SessionType none：需要 OpenSSH >= 9.5，8.x 中转机会卡在会话建立（永不返回）。
 	b.WriteString("    StrictHostKeyChecking yes\n    ServerAliveInterval 30\n")
-	if d := s.Diag; d != nil {
-		b.WriteString("\n# 只读诊断账号（A 模型）：仅用于 arena server doctor 的白名单命令\n")
-		b.WriteString("Host " + roleconfig.DiagAlias + "\n")
-		b.WriteString("    HostName " + s.Transit.Host + "\n")
-		b.WriteString("    Port " + itoa(s.Transit.Port) + "\n")
-		b.WriteString("    User " + d.User + "\n")
-		b.WriteString("    IdentityFile " + filepath.Join(sshDir, d.Key) + "\n")
-		b.WriteString("    IdentitiesOnly yes\n    BatchMode yes\n    ConnectTimeout 15\n")
-		b.WriteString("    StrictHostKeyChecking yes\n")
-	}
 	return b.String()
 }
 
@@ -157,9 +144,6 @@ func serverEnv(s *roleconfig.ServerSecrets) string {
 		"export ARENA_SERVER_TRANSIT_KEY=" + bashQuote(s.Transit.Key),
 		"export ARENA_SERVER_REMOTE_PORT=" + bashQuote(itoa(s.Forward.RemotePort)),
 		"export ARENA_SERVER_LOCAL_TARGET=" + bashQuote(s.Forward.LocalTarget),
-	}
-	if d := s.Diag; d != nil {
-		lines = append(lines, "export ARENA_SERVER_DIAG_USER="+bashQuote(d.User))
 	}
 	return strings.Join(lines, "\n") + "\n"
 }

@@ -31,8 +31,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/QuietSugar/arena-config/internal/roleconfig"
 )
 
 // serverCfg 是 tunnel 需要的最小配置集合。
@@ -462,43 +460,31 @@ func runServer(args []string) int {
 	}
 }
 
-// doctorAllowed 是 A 模型白名单：只读、只针对本隧道相关。
-var doctorAllowed = []struct{ label, cmd string }{
-	{"中转机 sshd 状态", "systemctl is-active sshd"},
-	{"监听端口", "ss -ltn | grep -E ':PORT\\b' || true"},
-	{"连接数", "ss -tn | grep -c ':PORT\\b' || true"},
-}
-
+// doServerDoctor 只做**本地**判断：这条隧道活着吗、是不是假死。
+//
+// 它**不会**在中转机上执行任何命令——按纪律，中转机只允许 agent 以交互方式
+// 只读查看（ssh transit），程序不得替 agent 远程执行命令。
+// 需要看中转机侧（sshd 状态 / 端口监听 / 连接数）时，由 agent 自己 ssh 进去看，
+// 用下面 printTransitHints 给出的命令。
 func doServerDoctor(c serverCfg, args []string) int {
-	// 0) 先看"隧道本身"是不是假死：ControlMaster 能直接回答这条连接活不活。
-	//    这一步不需要 diag 账号，先跑。
 	tunnelOK := false
 	if alive, out := checkSocket(c); alive {
 		mark(cOK, "OK", "隧道：控制连接存活（"+strings.TrimSpace(out)+"）")
 		tunnelOK = true
 	} else if pid, ok := findTunnelByPort(c.RemotePort); ok {
-		mark(cWarn, "WARN", fmt.Sprintf("隧道：进程在（pid %d）但没有控制连接应答 —— 可能正处在假死状态，建议 arena server tunnel restart", pid))
+		mark(cFail, "FAIL", fmt.Sprintf("疑似假死：进程在（pid %d）但控制连接无应答 —— 建议 arena server tunnel restart", pid))
 	} else {
-		mark(cFail, "FAIL", fmt.Sprintf("隧道：没有运行中的隧道（端口 %d）—— 先 arena server tunnel start", c.RemotePort))
+		mark(cFail, "FAIL", fmt.Sprintf("没有运行中的隧道（端口 %d）—— 先 arena server tunnel start", c.RemotePort))
 	}
 
-	if c.DiagUser == "" {
-		mark(cWarn, "WARN", "未配置 diag 账号：无法在中转机上做只读诊断（只能看 ssh 自身报错）")
-		if tunnelOK {
-			return 0
-		}
-		return 1
-	}
-	hostCfg := filepath.Join(os.Getenv("HOME"), ".ssh", "server-config")
-	for _, a := range doctorAllowed {
-		cmd := strings.ReplaceAll(a.cmd, "PORT", strconv.Itoa(c.RemotePort))
-		out, err := exec.Command("ssh", "-F", hostCfg, roleconfig.DiagAlias, cmd).CombinedOutput()
-		status := "ok"
-		if err != nil {
-			status = "fail"
-		}
-		fmt.Printf("  [%s] %s: %s\n", status, a.label, strings.TrimSpace(string(out)))
-	}
+	// 中转机侧的命令只做提示，不由本程序执行。
+	fmt.Println()
+	fmt.Println("中转机侧请" + "**由 agent 自己**" + " ssh 进去只读查看（程序不会代跑）：")
+	fmt.Printf("    ssh -F ~/.ssh/server-config transit 'uptime; systemctl is-active sshd'\n")
+	fmt.Printf("    ssh -F ~/.ssh/server-config transit \"ss -ltn | grep :%d; ss -tn | grep -c :%d\"\n",
+		c.RemotePort, c.RemotePort)
+	fmt.Println("  规则：只读（cat/ls/ss/uptime/journalctl -n），不改配置、不重启服务。")
+
 	if tunnelOK {
 		return 0
 	}

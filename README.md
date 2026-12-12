@@ -39,7 +39,9 @@
   本机 `~/.arena-secrets/`（权限 600）与 `~/.ssh/`，绝不进 git。
 - 主机指纹由 json 里的主机公钥生成并哈希进 known_hosts，
   `StrictHostKeyChecking yes` 常开；指纹变了宁可停下问人，也不盲连。
-- 中转机是 TRANSIT ONLY：只允许流量穿过；server 端的只读诊断走 `server.json` 的 `diag` 白名单账号。
+- 中转机是 TRANSIT ONLY：只允许流量穿过。**程序不在中转机上执行命令**；
+  需要看它的状态时，由 agent 自己 `ssh -F ~/.ssh/server-config transit <只读命令>`，
+  只读（`cat/ls/ss/uptime/journalctl -n`），不改配置、不重启服务。
 - 万一误提交机密：**视为已泄露**——先轮换密钥与路径前缀，再处理仓库
   （删分支不等于删数据）。
 

@@ -51,7 +51,7 @@ arena check
 # server（跑隧道的那台）
 arena import-server --from-json /path/to/server.json
 arena server tunnel start      # start|stop|restart|status|run
-arena server doctor            # 中转机只读诊断（需 server.json 配 diag）
+arena server doctor            # 隧道健康 / 疑似假死（本地判断，不碰中转机）
 ```
 
 > - **client 看不到隧道内部**：client.json 的 `target.hostname` 必须是 `127.0.0.1`，
@@ -127,7 +127,7 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 | 目标机通不通 | `arena check [--json]` |
 | 环境概况（无需保密） | `arena env [--json]` |
 | server：起/停隧道 | `arena server tunnel start\|stop\|restart\|status` |
-| server：中转机诊断 | `arena server doctor` |
+| server：隧道健康判断 | `arena server doctor` |
 | 沙箱被回收后恢复 | [先恢复 arena 自身执行位](#快照恢复急救)，再运行 `arena bootstrap` |
 | 把远端代码拉下来 | `arena sync pull [远端路径]`（省略路径默认 `/tmp/arena`） |
 | 看 push 会改什么 | `arena sync diff [远端路径]`（**push 前必看**） |

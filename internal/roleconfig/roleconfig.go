@@ -27,7 +27,6 @@ const (
 	TargetAlias  = "target"
 	TransitAlias = "transit"
 	GithubAlias  = "github"
-	DiagAlias    = "transit-diag"
 )
 
 // DefaultRemoteRoot 是 arena sync 省略远端路径时的默认值（/tmp 下，防止 --delete 误伤）。
@@ -45,11 +44,10 @@ type ServerSecrets struct {
 	SSHKeys  []SSHKey     `json:"ssh_keys"`
 	Transit  TransitHost  `json:"transit"`   // 建隧道：ssh -R 到中转机
 	Forward  ForwardSpec  `json:"forward"`   // 转发什么、监听哪个端口（权威）
-	Diag     *DiagAccess  `json:"diag"`      // 可选：中转机上的只读诊断账号
 	HostKeys []TransitKey `json:"host_keys"` // 只允许 alias=transit
 }
 
-// TransitHost 是连中转机的信息（建隧道用）。
+// TransitHost 是连中转机的信息（建隧道 + 人工只读排查用）。
 type TransitHost struct {
 	Host string `json:"host"`
 	Port int    `json:"port"` // 默认 22
@@ -61,12 +59,6 @@ type TransitHost struct {
 type ForwardSpec struct {
 	RemotePort  int    `json:"remote_port"`  // 中转机 127.0.0.1:<remote_port>（client 必须跟随）
 	LocalTarget string `json:"local_target"` // 真实目标，如 localhost:22 或 <内网IP>:22
-}
-
-// DiagAccess 是 A 模型（只读诊断）的中转机账号。
-type DiagAccess struct {
-	User string `json:"user"`
-	Key  string `json:"key"`
 }
 
 // TransitKey 只描述中转机主机公钥。
@@ -104,11 +96,6 @@ func ParseServer(data []byte) (*ServerSecrets, error) {
 	}
 	if !strings.Contains(s.Forward.LocalTarget, ":") {
 		return nil, fmt.Errorf("forward.local_target 应形如 host:port（实际 %q）", s.Forward.LocalTarget)
-	}
-	if d := s.Diag; d != nil {
-		if d.User == "" || d.Key == "" {
-			return nil, fmt.Errorf("diag 缺少 user 或 key")
-		}
 	}
 	for _, hk := range s.HostKeys {
 		if hk.KeyB64 == "" {
