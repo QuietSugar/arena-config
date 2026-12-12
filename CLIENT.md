@@ -107,43 +107,43 @@ arena bootstrap                           # 修 git 配置/权限/工具/自更�
 
 ---
 
-## 6. 补装 rsync（`arena sync` 需要）
+## 6. 补装 rsync（`arena sync` 需要，**不需要 root**）
 
-先跑 `arena bootstrap` —— 它会自动尝试安装。**沙箱不一定有 apt**，自动装失败时按实际系统手装：
+`arena sync` 需要 rsync，**本机与目标机两端都要有**。
+
+> **给 agent**：这一节是你自己执行的步骤，按下面的顺序做，不要跳过、不要猜包地址。
+> 核心思路：**没有 root / 没有 sudo 时，不用装系统包** —— 下载发行版官方包，
+> 只解出 `usr/bin/rsync` 这一个可执行文件放进 `~/bin`，不碰系统目录。
 
 ```bash
-# 先看是什么系统 / 有什么包管理器
-cat /etc/os-release; command -v apt-get dnf yum apk zypper pacman brew
+mkdir -p "$HOME/bin"
 
-# Debian / Ubuntu / 银河麒麟 / 统信
-apt-get update && apt-get install -y rsync
+# 先看系统（决定用哪个包）与架构
+. /etc/os-release; echo "$ID $VERSION_ID $(uname -m)"
 
-# Fedora / RHEL / CentOS 8+ / Rocky / Alma / openEuler / 麒麟 V10
-dnf install -y rsync            # 老一些的用 yum install -y rsync
+case "$(uname -m)" in x86_64) A=amd64 ;; aarch64) A=arm64 ;; *) A=$(uname -m) ;; esac
 
-# Alpine
-apk add rsync
+# ① Ubuntu / Debian（换 $REL 为 22.04/24.04/bookworm 等）
+BASE="https://mirrors.aliyun.com/ubuntu/pool/main/r/rsync"
+curl -fsSL "$BASE/" | grep -oE "rsync_[0-9.a-z+~-]+_${A}\.deb" | sort -u | tail -1 > /tmp/rsync.pkg
+(cd /tmp && curl -fsSLO "$BASE/$(cat /tmp/rsync.pkg)" && ar x "$(cat /tmp/rsync.pkg)" data.tar.* && \
+  tar xf data.tar.* ./usr/bin/rsync && install -m 755 ./usr/bin/rsync "$HOME/bin/rsync")
 
-# openSUSE / SLES
-zypper install -y rsync
+# ② 其它发行版：从官方镜像下 .rpm/.apk 再解包（同样只取可执行文件）
+#    openSUSE/Fedora/RHEL : rpm2cpio rsync-*.rpm | cpio -idmv ./usr/bin/rsync
+#    Alpine               : tar xzf rsync-*.apk ./usr/bin/rsync
+#    Arch                 : bsdtar xf rsync-*.pkg.tar.zst usr/bin/rsync
 
-# Arch
-pacman -S --noconfirm rsync
-
-# macOS
-brew install rsync
-
-# 无 root / 无包管理器：确认没有 rsync 后，问用户要一个可执行文件放进 ~/bin
-# （静态二进制来源不固定；不要盲信第三方链接，让用户提供可信来源）
-command -v rsync || echo "缺 rsync：请用户提供静态可执行文件，或给可用的安装方式"
+# ③ 有 sudo 才走这条路（没有就跳过，用上面的解包法）
+if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+  sudo apt-get update && sudo apt-get install -y rsync
+fi
 ```
 
-验证：`rsync --version | head -1`。
+验证：`rsync --version | head -1`
 
-> ⚠️ **目标机也要装**，否则 `arena sync` 会报 `rsync: command not found`。
-> 目标机上装完再回到本机跑 `arena sync status <路径>` 确认。
-
----
+> - 只解 `usr/bin/rsync`：不装服务、不写 `/etc`、不需要 root。
+> - **目标机也一样要装**（用同样的办法）。`arena sync` 现在会先检查远端，缺了会直接告诉你。
 
 ## 7. 给 AI agent 的最小提示
 
@@ -159,6 +159,7 @@ command -v rsync || echo "缺 rsync：请用户提供静态可执行文件，或
   - 远端路径尽量显式传；省略时落 /tmp/arena
   - 连不上/指纹变化：停下把原话交给人，不改 ssh 选项、不 ssh-keygen -R
   - 不要读 ~/.ssh/ 与 ~/.arena-secrets/
-  - arena sync 需要 rsync（本机+目标机两端）；缺了先 arena bootstrap，
-    失败就按系统手装（apt/dnf/yum/apk/zypper/pacman/brew，见 CLIENT.md 第 6 节）
+  - arena sync 需要 rsync（本机+目标机两端）。没有 root 也能装：
+    下载发行版官方 .deb/.rpm/.apk，只解出 usr/bin/rsync 放进 ~/bin
+    （具体命令见 CLIENT.md 第 6 节）
 ```

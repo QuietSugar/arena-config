@@ -196,14 +196,14 @@ func tryInstallRsync() error {
 		}
 		return nil
 	}
-	return fmt.Errorf("没找到可用的包管理器。请按系统手工安装 rsync：\n" +
-		"    Debian/Ubuntu/Kylin/UOS : apt-get update && apt-get install -y rsync\n" +
-		"    Fedora/RHEL/CentOS/openEuler : dnf install -y rsync（旧的用 yum）\n" +
-		"    Alpine : apk add rsync\n" +
-		"    openSUSE/SLES : zypper install -y rsync\n" +
-		"    Arch : pacman -S --noconfirm rsync\n" +
-		"    macOS : brew install rsync\n" +
-		"    都没有：让用户提供一个静态 rsync 可执行文件，放进 ~/bin")
+	return fmt.Errorf("装不了 rsync：没有可用的包管理器，或没有 root 权限。\n" +
+		"  有 sudo 时：apt-get install -y rsync / dnf install -y rsync / apk add rsync / zypper install rsync / pacman -S rsync\n" +
+		"  **没有 root 也能装**（不动系统，只取一个可执行文件）：\n" +
+		"    mkdir -p \"$HOME/bin\"\n" +
+		"    (cd /tmp && curl -fsSLO <发行版官方 rsync 包> && ar x *.deb data.tar.* && tar xf data.tar.* ./usr/bin/rsync\n" +
+		"     && install -m 755 ./usr/bin/rsync \"$HOME/bin/rsync\")\n" +
+		"    其它格式：rpm2cpio rsync-*.rpm | cpio -idmv ./usr/bin/rsync；apk/Arch 用 tar/bsdtar 解\n" +
+		"  详细步骤见仓库 CLIENT.md 第 6 节（含各发行版镜像地址）。")
 }
 
 // runPrivileged 有 sudo 就走 sudo，没有就直接跑（沙箱里通常已是 root；

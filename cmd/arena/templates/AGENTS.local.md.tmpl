@@ -52,6 +52,13 @@
 远端路径**建议每次都显式传**；省略时才会落到安全默认 `{{DEFAULT_REMOTE_ROOT}}`，
 本地镜像为 `~/sync/{{SYNC_BASENAME}}/`。
 
+## ④½ rsync（arena sync 的依赖）
+
+`arena sync` 需要 rsync 出现在**本机与目标机两端**。缺了先跑 `arena bootstrap`（会尝试用包管理器装）。
+**没有 root / 没有 sudo 时不要放弃**：下载发行版官方包，只解出 `usr/bin/rsync` 放进 `~/bin`
+（`ar x *.deb data.tar.* && tar xf data.tar.* ./usr/bin/rsync && install -m 755 ./usr/bin/rsync "$HOME/bin/rsync"`），
+具体命令与各发行版地址见公开仓 `CLIENT.md` 第 6 节。
+
 ## ⑤ 永远不要提交私密信息
 
 本仓库是**公开仓**：真实主机、密钥、路径前缀不得进入提交。

@@ -170,7 +170,8 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 - 中转机是 TRANSIT ONLY：只让流量经 `ssh <目标别名>` 穿过，不登录、不探测、不在上面排查。
 - `arena sync` 写远端走 rsync/脚本上传，**不要**用 ssh 重定向写文件（嵌套引号必翻车）。
 - `arena sync` 需要 **rsync，且本机与目标机两端都要有**。缺了先 `arena bootstrap`（自动装）；
-  沙箱不一定有 apt，手装命令（dnf/yum/apk/zypper/pacman/brew/静态二进制）见 [CLIENT.md](CLIENT.md#6-补装-rsyncarena-sync-需要)。
+  **没有 root/sudo 也能装**：下载发行版官方包、只解出 `usr/bin/rsync` 放进 `~/bin`，
+  见 [CLIENT.md](CLIENT.md#6-补装-rsyncarena-sync-需要不需要-root)。
 - 机密只走 `server.json` / `client.json` → `arena import-server` / `import-client` 一条路；怀疑泄漏立刻 `arena scan` 并见
   [docs/secrets-handling.md](docs/secrets-handling.md)。
 
