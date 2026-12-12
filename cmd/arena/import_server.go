@@ -132,7 +132,8 @@ func serverSSHConfig(s *roleconfig.ServerSecrets, sshDir string) string {
 	b.WriteString("    User " + s.Transit.User + "\n")
 	b.WriteString("    IdentityFile " + filepath.Join(sshDir, s.Transit.Key) + "\n")
 	b.WriteString("    IdentitiesOnly yes\n    BatchMode yes\n    ConnectTimeout 15\n")
-	b.WriteString("    StrictHostKeyChecking yes\n    ServerAliveInterval 30\n    SessionType none\n")
+	// 不写 SessionType none：需要 OpenSSH >= 9.5，8.x 中转机会卡在会话建立（永不返回）。
+	b.WriteString("    StrictHostKeyChecking yes\n    ServerAliveInterval 30\n")
 	if d := s.Diag; d != nil {
 		b.WriteString("\n# 只读诊断账号（A 模型）：仅用于 arena server doctor 的白名单命令\n")
 		b.WriteString("Host " + roleconfig.DiagAlias + "\n")

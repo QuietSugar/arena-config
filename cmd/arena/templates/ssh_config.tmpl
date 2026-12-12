@@ -36,7 +36,8 @@ Host {{TRANSIT_ALIAS}}
     ConnectTimeout 15
     StrictHostKeyChecking yes
     ServerAliveInterval 30
-    SessionType none
+    # 注意：不要加 SessionType none —— 它需要 OpenSSH >= 9.5；8.x 的中转机
+    # 会认证成功但建不起会话，表现为"连上了却永不返回"（含 ProxyJump 与 -R）。
 
 # ===== 代码托管（Deploy Key，走 443）=====
 # —— 以下 GitHub 块仅在 client.json 提供 github 时渲染。
