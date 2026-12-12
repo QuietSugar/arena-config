@@ -15,6 +15,9 @@
 
 **不需要**：git clone、Go、目标机地址、隧道参数、server 端任何凭据。
 
+> `arena sync`（同步代码）需要 **rsync**，且**本机与目标机两端都要有**。
+> 只是 `ssh target` / `arena check` 的话不需要。装法见第 7 节。
+
 ---
 
 ## 1. 三步起环境
@@ -104,7 +107,45 @@ arena bootstrap                           # 修 git 配置/权限/工具/自更�
 
 ---
 
-## 6. 给 AI agent 的最小提示
+## 6. 补装 rsync（`arena sync` 需要）
+
+先跑 `arena bootstrap` —— 它会自动尝试安装。**沙箱不一定有 apt**，自动装失败时按实际系统手装：
+
+```bash
+# 先看是什么系统 / 有什么包管理器
+cat /etc/os-release; command -v apt-get dnf yum apk zypper pacman brew
+
+# Debian / Ubuntu / 银河麒麟 / 统信
+apt-get update && apt-get install -y rsync
+
+# Fedora / RHEL / CentOS 8+ / Rocky / Alma / openEuler / 麒麟 V10
+dnf install -y rsync            # 老一些的用 yum install -y rsync
+
+# Alpine
+apk add rsync
+
+# openSUSE / SLES
+zypper install -y rsync
+
+# Arch
+pacman -S --noconfirm rsync
+
+# macOS
+brew install rsync
+
+# 无 root / 无包管理器：确认没有 rsync 后，问用户要一个可执行文件放进 ~/bin
+# （静态二进制来源不固定；不要盲信第三方链接，让用户提供可信来源）
+command -v rsync || echo "缺 rsync：请用户提供静态可执行文件，或给可用的安装方式"
+```
+
+验证：`rsync --version | head -1`。
+
+> ⚠️ **目标机也要装**，否则 `arena sync` 会报 `rsync: command not found`。
+> 目标机上装完再回到本机跑 `arena sync status <路径>` 确认。
+
+---
+
+## 7. 给 AI agent 的最小提示
 
 ```text
 环境已由 arena import-client 配好。可用命令：
@@ -118,4 +159,6 @@ arena bootstrap                           # 修 git 配置/权限/工具/自更�
   - 远端路径尽量显式传；省略时落 /tmp/arena
   - 连不上/指纹变化：停下把原话交给人，不改 ssh 选项、不 ssh-keygen -R
   - 不要读 ~/.ssh/ 与 ~/.arena-secrets/
+  - arena sync 需要 rsync（本机+目标机两端）；缺了先 arena bootstrap，
+    失败就按系统手装（apt/dnf/yum/apk/zypper/pacman/brew，见 CLIENT.md 第 6 节）
 ```

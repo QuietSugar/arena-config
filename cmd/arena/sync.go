@@ -160,6 +160,13 @@ func (sc *syncer) preflight() error {
 	if out, err := exec.Command("ssh", "-O", "check", sc.host).CombinedOutput(); err == nil {
 		_ = out
 	}
+	// 3) 远端必须有 rsync（本机缺 rsync 时 rsync 自己会报，这里只查远端）
+	if out, err := exec.Command("ssh", "-o", "ConnectTimeout=30", sc.host, "command -v rsync >/dev/null 2>&1 || echo NO_RSYNC").CombinedOutput(); err == nil &&
+		strings.Contains(string(out), "NO_RSYNC") {
+		return fmt.Errorf(`目标机没有 rsync（arena sync 需要两端都有）。
+  在目标机上装：apt-get install -y rsync / dnf install -y rsync / apk add rsync
+  或其他方式见 CLIENT.md 第 6 节；装完重试即可。`)
+	}
 	return nil
 }
 

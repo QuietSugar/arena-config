@@ -178,6 +178,9 @@ func tryInstallRsync() error {
 		{"dnf", []string{"install", "-y", "-q", "rsync"}},
 		{"yum", []string{"install", "-y", "-q", "rsync"}},
 		{"apk", []string{"add", "-q", "rsync"}},
+		{"zypper", []string{"--non-interactive", "install", "rsync"}},
+		{"pacman", []string{"-S", "--noconfirm", "rsync"}},
+		{"microdnf", []string{"install", "-y", "rsync"}},
 	}
 	for _, c := range candidates {
 		if _, err := exec.LookPath(c.name); err != nil {
@@ -193,8 +196,14 @@ func tryInstallRsync() error {
 		}
 		return nil
 	}
-	return fmt.Errorf("没找到可用的包管理器。请手工安装 rsync：Debian/Ubuntu `apt-get install -y rsync`，" +
-		"Fedora `dnf install -y rsync`，Alpine `apk add rsync`，macOS `brew install rsync`")
+	return fmt.Errorf("没找到可用的包管理器。请按系统手工安装 rsync：\n" +
+		"    Debian/Ubuntu/Kylin/UOS : apt-get update && apt-get install -y rsync\n" +
+		"    Fedora/RHEL/CentOS/openEuler : dnf install -y rsync（旧的用 yum）\n" +
+		"    Alpine : apk add rsync\n" +
+		"    openSUSE/SLES : zypper install -y rsync\n" +
+		"    Arch : pacman -S --noconfirm rsync\n" +
+		"    macOS : brew install rsync\n" +
+		"    都没有：让用户提供一个静态 rsync 可执行文件，放进 ~/bin")
 }
 
 // runPrivileged 有 sudo 就走 sudo，没有就直接跑（沙箱里通常已是 root；
