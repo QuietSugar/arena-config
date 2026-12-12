@@ -3,11 +3,21 @@
 //	arena server tunnel start|stop|restart|status|run
 //	arena server doctor [--json]
 //
-// tunnel 负责维持"目标机 sshd ←→ 中转机 127.0.0.1:<remote_port>"的反向隧道；
+// tunnel 负责维持"目标机 sshd ←→ 中转机 127.0.0.1:<remote_port>"的反向隧道。
+//
+// **隧道身份 = ControlMaster 的 socket**（不再用 PID 文件猜进程）：
+//
+//	start  → ssh -M -S <sock> -fNT -R ...（ssh 自己在后台跑，socket 就是句柄）
+//	status → ssh -S <sock> -O check（问这条连接活不活，能识别"假死"）
+//	stop   → ssh -S <sock> -O exit（让 ssh 自己退出，干净、无竞态）
+//	run    → 前台常驻（给 systemd 用，由 systemd 管进程生命周期）
+//
+// 没有 socket ≠ 隧道不存在：`run` 模式（systemd）的隧道按进程命令行识别。
+//
 // doctor 在中转机上只跑**白名单只读命令**（A 模型），绝不改任何东西。
 //
-// 配置来自 ~/.arena-secrets/server.env（arena import-server 生成），
-// 也可用环境变量临时覆盖 ARENA_SERVER_* 系列。
+// 配置来自 ~/.arena-secrets/server.env（arena import-server 生成），也可用
+// ARENA_SERVER_* 环境变量临时覆盖。
 //
 // 退出码：0 成功 / 1 失败 / 2 用法错误。
 package main
@@ -19,7 +29,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/QuietSugar/arena-config/internal/roleconfig"
@@ -62,7 +71,6 @@ func loadServerCfg() serverCfg {
 		c.LocalTarget = get("ARENA_SERVER_LOCAL_TARGET", "")
 		c.DiagUser = get("ARENA_SERVER_DIAG_USER", "")
 	}
-	// 环境变量覆盖（便于临时排障）
 	if v := os.Getenv("ARENA_SERVER_TRANSIT_HOST"); v != "" {
 		c.TransitHost = v
 	}
@@ -82,76 +90,98 @@ func atoiOr(s string, def int) int {
 	return def
 }
 
-func serverPIDPath(port int) string {
-	return filepath.Join(os.Getenv("HOME"), ".cache", "arena", fmt.Sprintf("tunnel-%d.pid", port))
+// serverSocketPath 是 ControlMaster socket（单条隧道的唯一句柄）。
+// 路径要短：unix socket 有 ~108 字节上限。
+func serverSocketPath(port int) string {
+	return filepath.Join(os.Getenv("HOME"), ".cache", "arena", fmt.Sprintf("tunnel-%d.sock", port))
 }
 
 func serverLogPath(port int) string {
 	return filepath.Join(os.Getenv("HOME"), ".cache", "arena", "log", fmt.Sprintf("tunnel-%d.log", port))
 }
 
-// isOurTunnel 用 /proc 校验该 pid 确实是我们这条隧道（端口 + 转发参数都匹配）。
-func isOurTunnel(pid int, port int) bool {
-	if pid <= 0 {
-		return false
+// checkSocket 用 `ssh -O check` 问 socket 上的连接是否存活。
+// 返回 (存活, 输出)。socket 不存在时直接返回 false。
+func checkSocket(c serverCfg) (bool, string) {
+	sock := serverSocketPath(c.RemotePort)
+	if _, err := os.Stat(sock); err != nil {
+		return false, ""
 	}
-	b, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	out, err := exec.Command("ssh", controlArgs(c, "-O", "check")...).CombinedOutput()
+	txt := strings.TrimSpace(string(out))
 	if err != nil {
-		if err := syscall.Kill(pid, 0); err != nil {
-			return false
-		}
-		out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "args=").Output()
-		if err != nil {
-			return false
-		}
-		b = out
+		return false, txt
 	}
-	cmd := strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
-	first, _, _ := strings.Cut(cmd, " ")
-	if filepath.Base(first) != "ssh" {
-		return false
-	}
-	return strings.Contains(cmd, fmt.Sprintf("-R 127.0.0.1:%d:", port))
+	return true, txt
 }
 
-func currentTunnelPID(port int) (int, bool) {
-	b, err := os.ReadFile(serverPIDPath(port))
-	if err != nil {
-		return 0, false
+// controlArgs 拼出"连接已有 control master"的 ssh 参数（-O 子命令共用）。
+func controlArgs(c serverCfg, extra ...string) []string {
+	base := []string{
+		"-S", serverSocketPath(c.RemotePort),
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "IdentitiesOnly=yes",
+		"-p", strconv.Itoa(c.TransitPort),
 	}
-	if pid := atoiOr(strings.TrimSpace(string(b)), 0); isOurTunnel(pid, port) {
-		return pid, true
-	}
-	_ = os.Remove(serverPIDPath(port))
-	// PID 文件丢失/过期（例如隧道由 `arena server tunnel run` 前台常驻拉起，
-	// 或 shell 版脚本管着）：按端口在进程表里找出真正的 ssh。
-	return findTunnelByPort(port)
+	base = append(base, extra...)
+	base = append(base, c.TransitUser+"@"+c.TransitHost)
+	return base
 }
 
-// findTunnelByPort 在进程表里找 "ssh ... -R 127.0.0.1:<port>:..." 的进程：
-// 先扫 /proc，失败（macOS 无 /proc）再退回 pgrep。找到就补写 PID 文件。
+// probes 里挂着的是"临时探测用"的 ssh（例如 check 的 -W），它们不该被当成隧道。
+// findTunnelByPort 用 -M 作为过滤条件：真正的 master 一定带 -M。
+
+// tunnelArgs 生成建隧道用的 ssh 参数（不含二进制名）。
+// -M/-S 打开控制连接；-f 自身后台化；-N 不收会话。
+func tunnelArgs(c serverCfg) []string {
+	return []string{
+		"-M", "-S", serverSocketPath(c.RemotePort),
+		"-fN",
+		"-o", "ServerAliveInterval=30",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "IdentitiesOnly=yes",
+		"-o", "ControlPersist=no",
+		"-p", strconv.Itoa(c.TransitPort),
+		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
+		c.TransitUser + "@" + c.TransitHost,
+	}
+}
+
+// findTunnelByPort 在进程表里找**真正的隧道进程**：
+//   - 有 control socket 的：`ssh -M -S <sock> ... -R 127.0.0.1:<port>:`
+//   - run 模式（systemd）：`ssh -M -S ... -N ... -R ...`
+//
+// 必须带 -M，否则会把 `ssh -S <sock> -O check` 这种一次性客户端当成隧道。
 func findTunnelByPort(port int) (int, bool) {
 	needle := fmt.Sprintf("-R 127.0.0.1:%d:", port)
-	consider := func(pid int, cmd string) bool {
-		// 进程名可能是 "ssh" 或绝对路径 "/usr/bin/ssh"：按 basename 判断即可。
-		if !strings.Contains(cmd, needle) {
+	match := func(cmd string) bool {
+		cmd = strings.TrimSpace(cmd)
+		if !strings.Contains(cmd, needle) || strings.Contains(cmd, " -O ") {
 			return false
 		}
-		first, _, _ := strings.Cut(strings.TrimSpace(cmd), " ")
-		if filepath.Base(first) != "ssh" {
+		if !strings.Contains(cmd, " -M ") {
 			return false
 		}
-		_ = os.WriteFile(serverPIDPath(port), []byte(strconv.Itoa(pid)), 0o644)
-		return true
+		first, _, _ := strings.Cut(cmd, " ")
+		return filepath.Base(first) == "ssh"
 	}
 	if entries, err := os.ReadDir("/proc"); err == nil {
 		for _, e := range entries {
 			pid := atoiOr(e.Name(), 0)
-			if pid <= 0 {
+			if pid <= 0 || pid == os.Getpid() {
 				continue
 			}
 			if b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline")); err == nil {
-				if consider(pid, strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))) {
+				cmd := strings.ReplaceAll(string(b), "\x00", " ")
+				if match(cmd) {
 					return pid, true
 				}
 			}
@@ -160,12 +190,9 @@ func findTunnelByPort(port int) (int, bool) {
 	}
 	if out, err := exec.Command("pgrep", "-f", needle).Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-			pid := atoiOr(line, 0)
-			if pid <= 0 || !isOurTunnel(pid, port) {
-				continue
+			if pid := atoiOr(line, 0); pid > 0 {
+				return pid, true
 			}
-			_ = os.WriteFile(serverPIDPath(port), []byte(strconv.Itoa(pid)), 0o644)
-			return pid, true
 		}
 	}
 	return 0, false
@@ -184,72 +211,60 @@ func serverPrecheck(c serverCfg) error {
 	return nil
 }
 
-// tunnelArgs 生成 ssh 参数（不含二进制名）。
-func tunnelArgs(c serverCfg) []string {
-	return []string{
-		"-N",
-		"-o", "ServerAliveInterval=30",
-		"-o", "ServerAliveCountMax=3",
-		"-o", "ExitOnForwardFailure=yes",
-		"-o", "BatchMode=yes",
-		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
-		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
-		"-o", "IdentitiesOnly=yes",
-		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
-		c.TransitUser + "@" + c.TransitHost,
-	}
-}
-
 func doTunnelStart(c serverCfg) int {
 	if err := serverPrecheck(c); err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
 	}
-	if pid, ok := currentTunnelPID(c.RemotePort); ok {
-		mark(cOK, "OK", fmt.Sprintf("already running (pid %d, port %d)", pid, c.RemotePort))
+	// 已有存活的控制连接 → 幂等
+	if alive, _ := checkSocket(c); alive {
+		mark(cOK, "OK", fmt.Sprintf("already running (control socket: %s)", serverSocketPath(c.RemotePort)))
 		return 0
 	}
+	// 没有 socket 但进程表里有一条（systemd 的 run 模式）→ 也算已运行
+	if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		mark(cOK, "OK", fmt.Sprintf("already running (pid %d, 由 arena server tunnel run / systemd 管理)", pid))
+		return 0
+	}
+
 	logPath := serverLogPath(c.RemotePort)
 	mustMkdirAll(filepath.Dir(logPath), 0o700)
-	mustMkdirAll(filepath.Dir(serverPIDPath(c.RemotePort)), 0o700)
+	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
 	_ = os.Remove(logPath)
+	_ = os.Remove(serverSocketPath(c.RemotePort)) // 残留 socket 先清掉
 
 	sshBin, err := exec.LookPath("ssh")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "[FAIL] 找不到 ssh")
 		return 1
 	}
-	args := append([]string{}, tunnelArgs(c)...)
-	// -E 让 ssh 自己写日志（重定向会让被杀的进程占住 fd）
-	args = append([]string{"-E", logPath}, args...)
+	// -E 让 ssh 自己写日志；-f 由 ssh 自己 daemonize，Ctrl-C/终端关闭都不影响
+	args := append([]string{"-E", logPath}, tunnelArgs(c)...)
 	cmd := exec.Command(sshBin, args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // 独立会话：不随终端/父进程退出
-	cmd.Stdin = nil
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "[FAIL] 启动 ssh 失败：%v\n", err)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = nil, nil, nil
+	if err := cmd.Run(); err != nil {
+		mark(cFail, "FAIL", "隧道没起来；日志尾部：")
+		if b, err := os.ReadFile(logPath); err == nil {
+			for _, l := range tailLines(string(b), 6) {
+				fmt.Println("        " + l)
+			}
+		} else {
+			fmt.Println("        （无日志）")
+		}
+		fmt.Println("   常见原因：remote_port 在中转机上被占 / 到中转机认证失败 / 出网 22 不通")
 		return 1
 	}
-	pid := cmd.Process.Pid
-	_ = os.WriteFile(serverPIDPath(c.RemotePort), []byte(strconv.Itoa(pid)), 0o644)
-	time.Sleep(2 * time.Second)
-
-	if p, ok := currentTunnelPID(c.RemotePort); ok {
-		mark(cOK, "OK", fmt.Sprintf("tunnel started (pid %d, 127.0.0.1:%d -> %s via %s@%s)",
-			p, c.RemotePort, c.LocalTarget, c.TransitUser, c.TransitHost))
+	// -f 已后台化，进程退出即代表"控制连接已建立"
+	if alive, out := checkSocket(c); alive {
+		mark(cOK, "OK", fmt.Sprintf("tunnel started: 127.0.0.1:%d -> %s via %s@%s",
+			c.RemotePort, c.LocalTarget, c.TransitUser, c.TransitHost))
+		fmt.Println("   control: " + serverSocketPath(c.RemotePort))
 		fmt.Println("   日志：" + logPath)
 		return 0
+	} else if out != "" {
+		fmt.Println("   -O check 输出：" + out)
 	}
-	_ = os.Remove(serverPIDPath(c.RemotePort))
-	mark(cFail, "FAIL", "隧道没起来；日志尾部：")
-	if b, err := os.ReadFile(logPath); err == nil {
-		for _, l := range tailLines(string(b), 5) {
-			fmt.Println("        " + l)
-		}
-	} else {
-		fmt.Println("        （无日志）")
-	}
-	fmt.Println("   常见原因：remote_port 在中转机上被占 / 到中转机认证失败 / 出网 22 不通")
+	mark(cFail, "FAIL", "ssh 已退出但控制连接没能确认存活")
 	return 1
 }
 
@@ -262,37 +277,56 @@ func tailLines(s string, n int) []string {
 }
 
 func doTunnelStop(c serverCfg) int {
-	pid, ok := currentTunnelPID(c.RemotePort)
-	if !ok {
-		mark(cWarn, "WARN", fmt.Sprintf("not running (port %d)", c.RemotePort))
-		_ = os.Remove(serverPIDPath(c.RemotePort))
+	sock := serverSocketPath(c.RemotePort)
+	hadMaster := false
+	if _, err := os.Stat(sock); err == nil {
+		hadMaster = true
+		out, err := exec.Command("ssh", controlArgs(c, "-O", "exit")...).CombinedOutput()
+		if err != nil {
+			fmt.Printf("   -O exit 输出：%s\n", strings.TrimSpace(string(out)))
+		}
+		_ = os.Remove(sock)
+	}
+	// 兜底：run 模式（systemd）拉起的隧道没有 socket，按进程表收尾
+	if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		_ = syscallKill(pid)
+		for i := 0; i < 30; i++ {
+			if _, still := findTunnelByPort(c.RemotePort); !still {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if p, still := findTunnelByPort(c.RemotePort); still {
+			mark(cFail, "FAIL", fmt.Sprintf("停不掉 pid %d（可能是 systemd 拉起的：用 systemctl --user stop arena-tunnel）", p))
+			return 1
+		}
+		mark(cOK, "OK", fmt.Sprintf("tunnel stopped (was pid %d, port %d)", pid, c.RemotePort))
 		return 0
 	}
-	_ = syscall.Kill(pid, syscall.SIGTERM)
-	for i := 0; i < 50; i++ {
-		if !isOurTunnel(pid, c.RemotePort) {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
-	if isOurTunnel(pid, c.RemotePort) {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-		time.Sleep(200 * time.Millisecond)
-	}
-	if isOurTunnel(pid, c.RemotePort) {
-		mark(cFail, "FAIL", fmt.Sprintf("停不掉 pid %d", pid))
+	alive, _ := checkSocket(c)
+	if alive {
+		mark(cFail, "FAIL", "控制连接仍在")
 		return 1
 	}
-	_ = os.Remove(serverPIDPath(c.RemotePort))
-	mark(cOK, "OK", fmt.Sprintf("tunnel stopped (was pid %d, port %d)", pid, c.RemotePort))
+	if hadMaster {
+		mark(cOK, "OK", fmt.Sprintf("tunnel stopped (control socket closed, port %d)", c.RemotePort))
+		return 0
+	}
+	mark(cWarn, "WARN", fmt.Sprintf("not running (port %d)", c.RemotePort))
 	return 0
 }
 
 func doTunnelStatus(c serverCfg) int {
-	pid, ok := currentTunnelPID(c.RemotePort)
-	if ok {
-		mark(cOK, "OK", fmt.Sprintf("running (pid %d, 127.0.0.1:%d -> %s via %s@%s)",
-			pid, c.RemotePort, c.LocalTarget, c.TransitUser, c.TransitHost))
+	if alive, out := checkSocket(c); alive {
+		mark(cOK, "OK", fmt.Sprintf("running (control socket ok) 127.0.0.1:%d -> %s via %s@%s",
+			c.RemotePort, c.LocalTarget, c.TransitUser, c.TransitHost))
+		return 0
+	} else if out != "" {
+		fmt.Println("   control check: " + out)
+	}
+	if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		mark(cOK, "OK", fmt.Sprintf("running (pid %d, 由 arena server tunnel run / systemd 管理) 127.0.0.1:%d -> %s",
+			pid, c.RemotePort, c.LocalTarget))
 		return 0
 	}
 	mark(cWarn, "WARN", fmt.Sprintf("stopped (port %d)", c.RemotePort))
@@ -300,12 +334,14 @@ func doTunnelStatus(c serverCfg) int {
 }
 
 // doTunnelRun 前台常驻（给 systemd 用）：ssh 退出即返回其退出码。
+// systemd 管进程生命周期，这里不需要 -f / control socket；但为了 status/doctor
+// 能识别，仍然给它一个 socket（-M -S 不带 -f）。
 func doTunnelRun(c serverCfg) int {
 	if err := serverPrecheck(c); err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
 	}
-	if pid, ok := currentTunnelPID(c.RemotePort); ok {
+	if pid, ok := findTunnelByPort(c.RemotePort); ok && pid != os.Getpid() {
 		fmt.Fprintf(os.Stderr, "already running (pid %d, port %d)\n", pid, c.RemotePort)
 		return 0
 	}
@@ -314,16 +350,26 @@ func doTunnelRun(c serverCfg) int {
 		fmt.Fprintln(os.Stderr, "[FAIL] 找不到 ssh")
 		return 1
 	}
-	cmd := exec.Command(sshBin, tunnelArgs(c)...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Start(); err != nil {
-		fmt.Fprintf(os.Stderr, "[FAIL] 启动 ssh 失败：%v\n", err)
-		return 1
+	args := []string{
+		"-M", "-S", serverSocketPath(c.RemotePort),
+		"-N",
+		"-o", "ServerAliveInterval=30",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "ExitOnForwardFailure=yes",
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "IdentitiesOnly=yes",
+		"-p", strconv.Itoa(c.TransitPort),
+		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
+		c.TransitUser + "@" + c.TransitHost,
 	}
-	// 记录 ssh 子进程的 pid（run 模式由 systemd 托管，PID 文件仅供 status 参考）
-	_ = os.WriteFile(serverPIDPath(c.RemotePort), []byte(strconv.Itoa(cmd.Process.Pid)), 0o644)
-	err = cmd.Wait()
-	_ = os.Remove(serverPIDPath(c.RemotePort))
+	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
+	cmd := exec.Command(sshBin, args...)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	err = cmd.Run()
+	_ = os.Remove(serverSocketPath(c.RemotePort))
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()
@@ -389,17 +435,24 @@ func doServerDoctor(c serverCfg, args []string) int {
 		mark(cWarn, "WARN", "未配置 diag 账号：无法在中转机上做只读诊断（只能看 ssh 自身报错）")
 		return 1
 	}
-	alias := roleconfig.DiagAlias
 	hostCfg := filepath.Join(os.Getenv("HOME"), ".ssh", "server-config")
 	for _, a := range doctorAllowed {
 		cmd := strings.ReplaceAll(a.cmd, "PORT", strconv.Itoa(c.RemotePort))
-		out, err := exec.Command("ssh", "-F", hostCfg, alias, cmd).CombinedOutput()
+		out, err := exec.Command("ssh", "-F", hostCfg, roleconfig.DiagAlias, cmd).CombinedOutput()
 		status := "ok"
 		if err != nil {
 			status = "fail"
 		}
 		fmt.Printf("  [%s] %s: %s\n", status, a.label, strings.TrimSpace(string(out)))
 	}
-	// 再自检本地隧道进程
 	return doTunnelStatus(c)
+}
+
+// syscallKill 发 SIGTERM（跨平台可用：os.FindProcess + Signal）。
+func syscallKill(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Signal(os.Interrupt)
 }

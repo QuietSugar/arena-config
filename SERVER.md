@@ -92,9 +92,20 @@ ARENA_TUNNEL_ENV=/path/to/tunnel.env bash scripts/tunnel-reverse.sh start   # �
 ## 4. 诊断
 
 ```bash
-arena server tunnel status        # 本机视角：进程在不在、转发的哪
+arena server tunnel status        # 用 ControlMaster socket 问"这条连接还活着吗"
 arena server doctor               # 中转机只读诊断（需 server.json 配 diag）
 ```
+
+隧道身份是 **ControlMaster socket**（`~/.cache/arena/tunnel-<port>.sock`），不是 PID 文件：
+
+| 操作 | 实际执行 |
+|---|---|
+| `start` | `ssh -M -S <sock> -fN -R 127.0.0.1:<port>:<target> …`（ssh 自己后台化） |
+| `status` | `ssh -S <sock> -O check <transit>` |
+| `stop` | `ssh -S <sock> -O exit <transit>` |
+| `run` | 前台常驻（systemd 用；同样带 `-M -S`，所以 `status` 也能识别） |
+
+好处：不用猜 PID、不会误杀、能在假死时给出明确判断；同一条隧道重复 `start` 天然幂等。
 
 `doctor` 只跑白名单只读命令，绝不改中转机：
 
@@ -134,6 +145,8 @@ arena server tunnel restart     # 4. 依次试重启
 | `remote port forwarding failed for listen port <p>` | 中转机上 `<p>` 已被占（可能上一轮会话没断干净） |
 | `Permission denied (publickey)` | 中转机认证失败（`server.json` 的 transit.key 或中转机 authorized_keys） |
 | `Connection refused` / 超时 | 出网 22 不通，或中转机不可达 |
+| `status` 报 `stopped` 但进程还在 | 用 `arena server tunnel stop` 清掉（会一并收尾进程表里的残留） |
+| 隧道"活着"但 `arena check` 连不上 | 先看目标机本身在不在（`ping` / `ssh <target>`）；目标机离线时隧道再正常也没用 |
 
 ---
 
