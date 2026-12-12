@@ -48,6 +48,10 @@ arena check      # 期望：[OK] 可达：<目标机> <用户>
 | 目标机通不通 | `arena check [--json]` |
 | 环境概况（不含机密） | `arena env [--json]` |
 | 拉远端代码（改前先拉） | `arena sync pull <远端路径>` |
+
+> **连接复用**：`~/.ssh/config` 里 target 已开 `ControlMaster auto`（socket 在 `~/.ssh/cm/`），
+> 第一次握手后，后续 `ssh` / `arena check` / `arena sync` 都复用同一条连接，快很多；
+> 空闲 10 分钟才回收。想看连接状态：`ssh -O check target`；主动释放：`ssh -O exit target`。
 | 看 push 会改什么（**必看**） | `arena sync diff <远端路径>` |
 | 推回去 | `arena sync push <远端路径>` |
 | 在远端跑本地脚本 | `arena sync run ./script.sh [参数...]` |

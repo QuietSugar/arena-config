@@ -146,12 +146,19 @@ func (sc *syncer) pathPair(args []string) (remote, local string, err error) {
 	return remote, local, nil
 }
 
+// preflight 先确认通道可用，并在可能时**预建**连接复用主连接（ControlMaster），
+// 这样紧接着的 rsync 不必重新握手（首次握手经两个跳板，往往要数秒）。
 func (sc *syncer) preflight() error {
+	// 1) 确认通道（同时会让 auto ControlMaster 建好主连接）
 	cmd := exec.Command("ssh", "-o", "ConnectTimeout=60", sc.host, "echo ok")
 	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "ok") {
 		return fmt.Errorf(`连不上目标机。
   先运行 arena check —— 它会打印 ssh 原始报错，并给出该对用户说的话。
-  若是反向隧道断了，按 AGENTS.local.md 里的命令让用户在内网机器重建；不要自己找绕路方案。`)
+  若是隧道断了，让用户到 server 端执行 arena server tunnel restart；不要自己找绕路方案。`)
+	}
+	// 2) 顺带 ping 一下主连接（只是诊断信息，失败不影响主流程）
+	if out, err := exec.Command("ssh", "-O", "check", sc.host).CombinedOutput(); err == nil {
+		_ = out
 	}
 	return nil
 }

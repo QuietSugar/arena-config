@@ -19,7 +19,8 @@ Host {{TARGET_ALIAS}}
     ConnectTimeout 15
     StrictHostKeyChecking yes
     ServerAliveInterval 30
-    # 连接复用：首次握手较慢，后续连接复用同一连接（socket 按别名区分）
+    # 连接复用：首次握手较慢，后续命令（ssh/sync/check）都复用同一条连接。
+    # ControlPersist=10m 表示没有客户端时主连接再保活 10 分钟（不是 10 分钟就断）。
     ControlMaster auto
     ControlPath {{SSH_DIR}}/cm/%n.sock
     ControlPersist 10m

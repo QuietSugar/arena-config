@@ -101,11 +101,18 @@ arena server doctor               # 中转机只读诊断（需 server.json 配 
 | 操作 | 实际执行 |
 |---|---|
 | `start` | `ssh -M -S <sock> -fN -R 127.0.0.1:<port>:<target> …`（ssh 自己后台化） |
-| `status` | `ssh -S <sock> -O check <transit>` |
-| `stop` | `ssh -S <sock> -O exit <transit>` |
+| `status` | `ssh -S <sock> -O check <transit>`（带 3s 超时；无应答 = 假死） |
+| `stop` | `ssh -S <sock> -O exit <transit>`；无应答则 SIGTERM → SIGKILL 兜底 |
 | `run` | 前台常驻（systemd 用；同样带 `-M -S`，所以 `status` 也能识别） |
 
 好处：不用猜 PID、不会误杀、能在假死时给出明确判断；同一条隧道重复 `start` 天然幂等。
+
+`arena server doctor` 会**先**用 `-O check` 判断隧道本身：
+- `Master running (pid=…)` → 隧道健康，再继续诊断中转机
+- 进程在但无应答 → **疑似假死**，直接建议 `arena server tunnel restart`
+- 没有隧道 → 建议先 `start`
+
+（这一步不需要 diag 账号，没配 diag 时也能用。）
 
 `doctor` 只跑白名单只读命令，绝不改中转机：
 

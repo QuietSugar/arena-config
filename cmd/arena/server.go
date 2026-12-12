@@ -23,6 +23,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -101,14 +102,27 @@ func serverLogPath(port int) string {
 }
 
 // checkSocket 用 `ssh -O check` 问 socket 上的连接是否存活。
-// 返回 (存活, 输出)。socket 不存在时直接返回 false。
+// 返回 (存活, 说明)。socket 不存在时直接返回 false。
+//
+// 必须带超时：主连接**假死**（被 SIGSTOP、或远端不再应答）时 -O check 自己也会
+// 一直等下去 —— 那种情况恰恰是我们要识别的，不能让它把调用方挂住。
 func checkSocket(c serverCfg) (bool, string) {
 	sock := serverSocketPath(c.RemotePort)
 	if _, err := os.Stat(sock); err != nil {
 		return false, ""
 	}
-	out, err := exec.Command("ssh", controlArgs(c, "-O", "check")...).CombinedOutput()
+	return checkSocketOnce(c, 3*time.Second)
+}
+
+// checkSocketOnce 是 checkSocket 的带超时实现。
+func checkSocketOnce(c serverCfg, timeout time.Duration) (bool, string) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "ssh", controlArgs(c, "-O", "check")...).CombinedOutput()
 	txt := strings.TrimSpace(string(out))
+	if ctx.Err() == context.DeadlineExceeded {
+		return false, "控制连接无应答（超时）—— 疑似假死，建议 arena server tunnel restart"
+	}
 	if err != nil {
 		return false, txt
 	}
@@ -281,11 +295,27 @@ func doTunnelStop(c serverCfg) int {
 	hadMaster := false
 	if _, err := os.Stat(sock); err == nil {
 		hadMaster = true
-		out, err := exec.Command("ssh", controlArgs(c, "-O", "exit")...).CombinedOutput()
+		// 假死时 -O exit 自己也可能卡住：给个短超时，超时就跳过、交给下面的兜底 kill
+		exitOut, exitErr := runWithTimeout(8*time.Second, "ssh", controlArgs(c, "-O", "exit")...)
+		out, err := exitOut, exitErr
 		if err != nil {
 			fmt.Printf("   -O exit 输出：%s\n", strings.TrimSpace(string(out)))
 		}
 		_ = os.Remove(sock)
+	}
+	// 假死时 -O exit 也可能无应答：兜底直接把 master 杀掉（SIGTERM → 仍不退就 SIGKILL）
+	if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		_ = syscallKill(pid)
+		for i := 0; i < 20; i++ {
+			if _, still := findTunnelByPort(c.RemotePort); !still {
+				break
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		if p, still := findTunnelByPort(c.RemotePort); still {
+			_ = syscallKill9(p)
+			time.Sleep(300 * time.Millisecond)
+		}
 	}
 	// 兜底：run 模式（systemd）拉起的隧道没有 socket，按进程表收尾
 	if pid, ok := findTunnelByPort(c.RemotePort); ok {
@@ -295,6 +325,10 @@ func doTunnelStop(c serverCfg) int {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)
+		}
+		if p, still := findTunnelByPort(c.RemotePort); still {
+			_ = syscallKill9(p)
+			time.Sleep(300 * time.Millisecond)
 		}
 		if p, still := findTunnelByPort(c.RemotePort); still {
 			mark(cFail, "FAIL", fmt.Sprintf("停不掉 pid %d（可能是 systemd 拉起的：用 systemctl --user stop arena-tunnel）", p))
@@ -325,6 +359,11 @@ func doTunnelStatus(c serverCfg) int {
 		fmt.Println("   control check: " + out)
 	}
 	if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		// 进程在但控制连接无应答：这是假死，不能报"running"让人放心。
+		if _, sockErr := os.Stat(serverSocketPath(c.RemotePort)); sockErr == nil {
+			mark(cFail, "FAIL", fmt.Sprintf("疑似假死：进程在（pid %d）但控制连接无应答 —— 建议 arena server tunnel restart", pid))
+			return 1
+		}
 		mark(cOK, "OK", fmt.Sprintf("running (pid %d, 由 arena server tunnel run / systemd 管理) 127.0.0.1:%d -> %s",
 			pid, c.RemotePort, c.LocalTarget))
 		return 0
@@ -431,8 +470,23 @@ var doctorAllowed = []struct{ label, cmd string }{
 }
 
 func doServerDoctor(c serverCfg, args []string) int {
+	// 0) 先看"隧道本身"是不是假死：ControlMaster 能直接回答这条连接活不活。
+	//    这一步不需要 diag 账号，先跑。
+	tunnelOK := false
+	if alive, out := checkSocket(c); alive {
+		mark(cOK, "OK", "隧道：控制连接存活（"+strings.TrimSpace(out)+"）")
+		tunnelOK = true
+	} else if pid, ok := findTunnelByPort(c.RemotePort); ok {
+		mark(cWarn, "WARN", fmt.Sprintf("隧道：进程在（pid %d）但没有控制连接应答 —— 可能正处在假死状态，建议 arena server tunnel restart", pid))
+	} else {
+		mark(cFail, "FAIL", fmt.Sprintf("隧道：没有运行中的隧道（端口 %d）—— 先 arena server tunnel start", c.RemotePort))
+	}
+
 	if c.DiagUser == "" {
 		mark(cWarn, "WARN", "未配置 diag 账号：无法在中转机上做只读诊断（只能看 ssh 自身报错）")
+		if tunnelOK {
+			return 0
+		}
 		return 1
 	}
 	hostCfg := filepath.Join(os.Getenv("HOME"), ".ssh", "server-config")
@@ -445,7 +499,21 @@ func doServerDoctor(c serverCfg, args []string) int {
 		}
 		fmt.Printf("  [%s] %s: %s\n", status, a.label, strings.TrimSpace(string(out)))
 	}
-	return doTunnelStatus(c)
+	if tunnelOK {
+		return 0
+	}
+	return 1
+}
+
+// runWithTimeout 跑一条命令，超时即杀并返回 (输出, 超时错误)。
+func runWithTimeout(timeout time.Duration, name string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if ctx.Err() == context.DeadlineExceeded {
+		return out, fmt.Errorf("超时（%s）", timeout)
+	}
+	return out, err
 }
 
 // syscallKill 发 SIGTERM（跨平台可用：os.FindProcess + Signal）。
@@ -454,5 +522,14 @@ func syscallKill(pid int) error {
 	if err != nil {
 		return err
 	}
-	return p.Signal(os.Interrupt)
+	return p.Signal(os.Interrupt) // = SIGTERM
+}
+
+// syscallKill9 强制结束（假死/收了 SIGTERM 不退时用）。
+func syscallKill9(pid int) error {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		return err
+	}
+	return p.Kill()
 }
