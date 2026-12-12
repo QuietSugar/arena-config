@@ -54,6 +54,7 @@
 | `arena scan` | **泄露审计**：工作区 + git 全历史 + 不可达对象 + 敏感文件名 + 提交元数据（`--remote` 顺带查远端） |
 | `hooks/pre-commit` | 提交前拦截机密（敏感文件名 + 通用特征 + 本环境专属模式） |
 | `cmd/arena/templates/` | 带 `{{占位符}}` 的 ssh config 与 AGENTS.local 模板（go:embed 内嵌进二进制），由 `arena import-client` 用 client.json 渲染 |
+| `CLIENT.md` / `SERVER.md` | **两端各自的唯一入口文档**（使用者视角：一个链接 + 一份 json 就能开工） |
 | `docs/` | `architecture.md`（链路怎么搭、怎么排障）、`file-sync-workflow.md`（rsync 工作流与踩坑）、`secrets-handling.md`（机密存取与泄漏处置） |
 
 运行时派生文件（全部**不进仓库**，由 `.gitignore` 排除）：`AGENTS.local.md`、`secrets.json`、

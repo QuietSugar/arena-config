@@ -7,6 +7,9 @@
 沙箱 ──SSH/22──> 中转机（ProxyJump 跳板）──> 目标机 sshd
 ```
 
+**两端各一份配置、互不复用**：client 端（沙箱）拿 `client.json`，server 端（跑隧道的那台）拿
+`server.json`。快速开始：[CLIENT.md](CLIENT.md) / [SERVER.md](SERVER.md)。
+
 ## 它能做什么
 
 - **建立连接**：server 与 client 各一份 `server.json` / `client.json`，各自导入即成环境——密钥、ssh 配置、主机指纹校验，
@@ -36,7 +39,7 @@
   本机 `~/.arena-secrets/`（权限 600）与 `~/.ssh/`，绝不进 git。
 - 主机指纹由 json 里的主机公钥生成并哈希进 known_hosts，
   `StrictHostKeyChecking yes` 常开；指纹变了宁可停下问人，也不盲连。
-- 中转机是 TRANSIT ONLY：只允许流量穿过，不登录、不探测、不排查。
+- 中转机是 TRANSIT ONLY：只允许流量穿过；server 端的只读诊断走 `server.json` 的 `diag` 白名单账号。
 - 万一误提交机密：**视为已泄露**——先轮换密钥与路径前缀，再处理仓库
   （删分支不等于删数据）。
 
@@ -44,7 +47,9 @@
 
 | 给谁 | 文档 | 内容 |
 |---|---|---|
-| **使用者**（人或 agent） | [USAGE.md](USAGE.md) | 安装、导入、日常操作、排障——只看这篇就能用起来 |
+| **client 端**（沙箱） | [CLIENT.md](CLIENT.md) | 一个链接 + 一份 `client.json` 就能开工：安装、导入、日常操作、排障 |
+| **server 端**（跑隧道的那台） | [SERVER.md](SERVER.md) | 装 arena、起隧道、systemd 常驻、只读诊断、排障 |
+| 两者都想要 | [USAGE.md](USAGE.md) | 完整手册（含角色分流、备份恢复、进阶） |
 | **开发者**（AI agent） | [AGENTS.md](AGENTS.md) | 仓库规则、架构、代码组织、构建与验证 |
 | 想深入 | [docs/](docs) | 架构设计、同步工作流与踩坑、机密处置流程、[版本发布流程](docs/release.md) |
 

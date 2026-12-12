@@ -1,4 +1,10 @@
-# USAGE —— arena 使用手册
+# USAGE —— arena 完整手册
+
+> **只想要最短路径？**
+> - client 端（沙箱、要连目标机干活）：看 **[CLIENT.md](CLIENT.md)**
+> - server 端（跑隧道的那台）：看 **[SERVER.md](SERVER.md)**
+>
+> 本文是两者的合集与进阶内容（备份恢复、排障细节、安全纪律）。
 
 > 给人也给 agent：只看这篇就能把环境跑起来、把日常工作做完。
 > 每条命令都遵循同一契约：**退出码 0 = 成功 / 1 = 业务失败 / 2 = 用法错误**，
@@ -29,12 +35,12 @@ curl -fsSL https://raw.githubusercontent.com/QuietSugar/arena-config/master/scri
 
 ## 2. 第一次使用
 
-**先认清你的角色**——两端各有一份配置，互不复用：
+**先认清你的角色**——两端各有一份配置，互不复用（各有独立文档：[CLIENT.md](CLIENT.md) / [SERVER.md](SERVER.md)）：
 
-| 角色 | 在哪台机器 | 命令 | 需要什么 |
-|---|---|---|---|
-| **server** | 能连到目标机、也能出网到中转机 22 的那台 | `arena import-server` | `server.json`（中转机登录 + 真实转发目标 + 权威端口） |
-| **client** | 沙箱 | `arena import-client` | `client.json`（目标入口永远是 127.0.0.1:端口） |
+| 角色 | 在哪台机器 | 命令 | 需要什么 | 专文 |
+|---|---|---|---|---|
+| **server** | 能连到目标机、也能出网到中转机 22 的那台 | `arena import-server` | `server.json`（中转机登录 + 真实转发目标 + 权威端口） | [SERVER.md](SERVER.md) |
+| **client** | 沙箱 | `arena import-client` | `client.json`（目标入口永远是 127.0.0.1:端口） | [CLIENT.md](CLIENT.md) |
 
 ```bash
 # client（沙箱里）
