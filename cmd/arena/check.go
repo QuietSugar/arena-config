@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
+	"time"
 )
 
 type checkResult struct {
@@ -54,7 +56,7 @@ func runCheck(args []string) int {
 	}
 
 	res.SSHError = strings.TrimRight(out, "\n")
-	res.Category, res.Advice = classifyWith(out, s)
+	res.Category, res.Advice = classifyWithProbe(out, s)
 	if jsonOut {
 		emitJSON(res)
 	} else {
@@ -79,7 +81,9 @@ func classifyWith(stderr string, s settings) (string, string) {
 	transit := s.transit
 	switch {
 	case containsAny(stderr, "Connection refused", "Connection closed", "banner exchange", "kex_exchange"):
-		return "tunnel", tunnelAdvice(transit, s.tunnelRemotePort())
+		// probeTransit 只在 runCheck 的 classifyWithProbe 里置位：
+		// 纯 classify（单测、给别的调用方复用）保持零副作用、不发起任何网络请求。
+		return "tunnel", tunnelAdvice(transit, s.tunnelRemotePort(), s.probeTransit)
 	case containsAny(stderr, "REMOTE HOST IDENTIFICATION HAS CHANGED", "Host key verification failed"):
 		return "hostkey", `主机指纹与 known_hosts 不符。**停下来问用户**：可能对方重装，也可能有人在中间。
         绝对不要 ssh-keygen -R，也不要关 StrictHostKeyChecking。`
@@ -90,6 +94,42 @@ func classifyWith(stderr string, s settings) (string, string) {
 		return "config", "ssh 配置或依赖缺失 —— 先运行 arena import-client 导入 client.json。"
 	default:
 		return "unknown", "未知错误（见上面的原文）。不要自行猜测或绕路，把原文交给用户。"
+	}
+}
+
+// classifyWithProbe 与 classifyWith 相同，但会额外探测中转机响应速度，
+// 用来区分"隧道断了"还是"中转机/链路本身慢"。代价是可能多等几秒，只在 runCheck 里用。
+func classifyWithProbe(stderr string, s settings) (string, string) {
+	s.probeTransit = transitTooSlow(s)
+	return classifyWith(stderr, s)
+}
+
+// transitTooSlow 用一条极轻量命令测中转机响应：宿主机 ssh 能在几秒内返回就说明是"隧道问题"，
+// 返回极慢或超时则说明中转机本身/链路有问题 —— 这时建议重建隧道是误导。
+//
+// 只连中转机（BackboxJump 的跳板），不登录目标机、不在中转机上执行任何操作：
+// 用的是显式别名 + BatchMode，失败即放弃（不影响主流程）。
+func transitTooSlow(s settings) bool {
+	if s.transit == "" || s.transit == "<中转机>" {
+		return false
+	}
+	alias := s.transitAlias
+	if alias == "" {
+		alias = "transit"
+	}
+	start := time.Now()
+	cmd := exec.Command("ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", alias, "true")
+	if err := cmd.Start(); err != nil {
+		return false
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+		return time.Since(start) > 8*time.Second
+	case <-time.After(12 * time.Second):
+		_ = cmd.Process.Kill()
+		return true
 	}
 }
 
@@ -119,7 +159,18 @@ func emitJSON(v any) {
 // 关键：`ssh -R <远端端口>:localhost:22` 里的**远端端口**必须与已导入配置的
 // hosts.target.port 一致（中转机上监听的端口），否则照抄会开到错端口、照样连不上。
 // 之前这里写死 2222，target 端口是 2224 时就给出了错命令。
-func tunnelAdvice(transit string, remotePort int) string {
+func tunnelAdvice(transit string, remotePort int, slow bool) string {
+	if slow {
+		lead := `登记端口超时 —— 中转机本身能连上（TCP 22 可达），但 "ssh transit true" 迟迟不返回。
+        这说明中转机负载/带宽异常，"端口没在听"只是一个可能原因（此时重建隧道也未必有效）。
+        建议顺序：① 让用户看中转机是否卡住；② 再在 server 端 arena server tunnel restart；
+        ③ 仍不通再查换目标机。不要自己找绕路方案，也不要在中转机上乱改。`
+		if remotePort > 0 {
+			return fmt.Sprintf(`%s
+        （若确需重建隧道：ssh -R %d:localhost:22 root@%s）`, lead, remotePort, transit)
+		}
+		return lead
+	}
 	if remotePort <= 0 {
 		// 配置里读不到端口：不猜具体数字，给通用说法
 		return fmt.Sprintf(`连不上 —— 多半是反向隧道断了。

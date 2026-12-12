@@ -35,6 +35,10 @@ func sshRun(alias string, timeoutSec int, cmd string) (string, error) {
 type settings struct {
 	target  string
 	transit string
+	// transitAlias 是 ssh config 里的中转机别名（探测中转机响应速度用）。
+	transitAlias string
+	// probeTransit 为真时 tunnelAdvice 才用"中转机慢"这一分支（由 classifyWithProbe 置位）。
+	probeTransit bool
 	// targetPort 是 hosts.target.port：中转机上监听的端口（反向隧道入口）。
 	// 0 表示"配置里读不到"，调用方应给通用说法而不是猜一个数字。
 	targetPort int
@@ -45,7 +49,7 @@ func (s settings) tunnelRemotePort() int { return s.targetPort }
 
 // loadSettings 从 ~/.arena-secrets/env.sh 读取别名与中转机（缺省值与 bash 版一致）。
 func loadSettings() settings {
-	s := settings{target: "target", transit: "<中转机>"}
+	s := settings{target: "target", transit: "<中转机>", transitAlias: "transit"}
 	b, err := os.ReadFile(os.Getenv("HOME") + "/.arena-secrets/env.sh")
 	if err != nil {
 		return s
