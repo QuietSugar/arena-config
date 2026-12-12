@@ -147,7 +147,7 @@ func (sc *syncer) pathPair(args []string) (remote, local string, err error) {
 }
 
 // preflight 先确认通道可用，并在可能时**预建**连接复用主连接（ControlMaster），
-// 这样紧接着的 rsync 不必重新握手（首次握手经两个跳板，往往要数秒）。
+// 这样紧接着的 rsync 不必重新握手（首次握手要经中转机，往往要数秒）。
 func (sc *syncer) preflight() error {
 	// 1) 确认通道（同时会让 auto ControlMaster 建好主连接）
 	cmd := exec.Command("ssh", "-o", "ConnectTimeout=60", sc.host, "echo ok")

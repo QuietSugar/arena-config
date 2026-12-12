@@ -2,6 +2,10 @@
 
 > server 端负责一件事：**把目标机的 sshd 推到中转机上**，让 client 经中转机跳进来。
 > 本文是 server 端**唯一需要读**的文档；client 端请看 [CLIENT.md](CLIENT.md)。
+>
+> 术语：**server** = 跑反向隧道的这台（**不一定等于目标机**：目标为本机时二者合一）；
+> **目标机** = 被访问的那台；**中转机** = 只做转发的跳板；**client** = 沙箱里使用通道的角色。
+> `target` / `transit` 只是 ssh 别名。
 
 ```
 client(沙箱) ──SSH/22 ProxyJump──> 中转机 ──127.0.0.1:<remote_port>──> 目标机 sshd

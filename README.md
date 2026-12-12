@@ -4,8 +4,11 @@
 同时保证**机密永不进入这个仓库**。
 
 ```
-沙箱 ──SSH/22──> 中转机（ProxyJump 跳板）──> 目标机 sshd
+沙箱 ──SSH/22──> 中转机（ProxyJump 转发）──> 目标机 sshd
 ```
+
+术语：**client** = 沙箱里的角色；**server** = 跑隧道的那台（不一定等于目标机）；
+**目标机** = 被访问的机器；**中转机** = 只做转发的跳板。详见 [docs/architecture.md](docs/architecture.md#0-术语表全文统一用这些词)。
 
 **两端各一份配置、互不复用**：client 端（沙箱）拿 `client.json`，server 端（跑隧道的那台）拿
 `server.json`。快速开始：[CLIENT.md](CLIENT.md) / [SERVER.md](SERVER.md)。

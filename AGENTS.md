@@ -4,7 +4,7 @@
 > 使用手册见 [USAGE.md](USAGE.md)（安装/日常操作/排障），产品介绍见 [README.md](README.md)。
 >
 > **本仓库是公开仓，里面没有任何机密**（真实主机、密钥、路径前缀都不在），
-> 它们只在一份运行时才交给你的 `secrets.json` 里。
+> 它们只在运行时交给你的 `server.json` / `client.json` 里。
 > 本文件是通用规则与项目说明；导入机密后还会渲染出 `AGENTS.local.md`
 > （环境专属规则，含真实主机信息，已被 gitignore）。**两者冲突时以 `AGENTS.local.md` 为准。**
 
@@ -34,8 +34,8 @@
 
 - **主体是 bash 脚本仓库**（救场类工具：导入、自检、同步、钩子），无 Makefile 类构建系统；
   核心操作全部在 **Go 单二进制 `arena`**（cmd/arena，子命令式），单测齐全；shell 只剩两个零依赖底线文件（pre-commit 钩子、install-arena.sh）。
-- 语言：bash + **Go**（单二进制 `arena`，`cmd/arena/`）；secrets.json 的解析/校验/渲染在
-  `internal/secrets`，模板内嵌二进制（go:embed），空沙箱无需克隆仓库即可导入。
+- 语言：bash + **Go**（单二进制 `arena`，`cmd/arena/`）；两份 JSON 的解析/校验/渲染在
+  `internal/roleconfig`，模板内嵌二进制（go:embed），空沙箱无需克隆仓库即可导入。
   Go 部分仅依赖 golang.org/x/crypto（构建期拉取，发布物为静态二进制），`go build -o bin/arena ./cmd/arena` 即可构建。
 - 依赖（沙箱侧）：`bash`（pre-commit 钩子与 install-arena.sh）、`rsync`、`git`、`curl`、OpenSSH 客户端；
   arena 本体为静态 Go 二进制，无运行时依赖；
@@ -57,8 +57,8 @@
 | `CLIENT.md` / `SERVER.md` | **两端各自的唯一入口文档**（使用者视角：一个链接 + 一份 json 就能开工） |
 | `docs/` | `architecture.md`（链路怎么搭、怎么排障）、`file-sync-workflow.md`（rsync 工作流与踩坑）、`secrets-handling.md`（机密存取与泄漏处置） |
 
-运行时派生文件（全部**不进仓库**，由 `.gitignore` 排除）：`AGENTS.local.md`、`secrets.json`、
-`~/.arena-secrets/`（secrets.json、env.sh、secret-patterns）、`~/.ssh/config`、`~/.ssh/known_hosts`。
+运行时派生文件（全部**不进仓库**，由 `.gitignore` 排除）：`AGENTS.local.md`、`server.json`、`client.json`、
+`~/.arena-secrets/`（client.json、server.json、server.env、env.sh、secret-patterns）、`~/.ssh/config`、`~/.ssh/server-config`、`~/.ssh/known_hosts`、`~/.ssh/known_hosts.server`。
 
 ## 4. 开工三步
 
@@ -108,7 +108,7 @@ arena check                                            # 确认连通
 
 ### ③ 主机指纹
 
-`known_hosts` 由导入脚本从 secrets.json 里的主机**公钥**生成（主机名哈希），
+`known_hosts` 由 `arena import-client` 从 client.json 里的主机**公钥**生成（主机名哈希），
 `StrictHostKeyChecking yes` 一直开着。指纹变了 = 要么对方重装，要么有人在中间。
 **停下，报告，等用户决定。** 不要 `-o StrictHostKeyChecking=no`，不要删 known_hosts。
 

@@ -32,7 +32,7 @@
 | ssh 报错 | 含义 | 给用户的话 |
 |---|---|---|
 | `banner exchange` 超时 / `kex_exchange_identification` | 反向隧道断了 | 请用户重启隧道：**server 端**运行 `arena server tunnel restart`（无二进制时 `bash scripts/tunnel-reverse.sh restart`）。**端口取配置实际值**（`arena env` 只看不泄密；本环境目标入口端口是 `{{TARGET_PORT}}`），不要自己猜端口 |
-| `channel 0: open failed: connect failed: Connection refused` | 跳板转发生效，但目标端口没在听 | 同上，反向隧道没起 |
+| `channel 0: open failed: connect failed: Connection refused` | 中转机转发生效，但目标端口没在听 | 同上，反向隧道没起 |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 | **停下来问用户**，绝不执行 `ssh-keygen -R` |
 
 不要为了让命令跑通去改 ssh 选项、换端口、找别的路径。等用户修好再重试。

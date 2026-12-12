@@ -107,7 +107,7 @@ func classifyWithProbe(stderr string, s settings) (string, string) {
 // transitTooSlow 用一条极轻量命令测中转机响应：宿主机 ssh 能在几秒内返回就说明是"隧道问题"，
 // 返回极慢或超时则说明中转机本身/链路有问题 —— 这时建议重建隧道是误导。
 //
-// 只连中转机（BackboxJump 的跳板），不登录目标机、不在中转机上执行任何操作：
+// 只连中转机（ProxyJump 的那一跳），不登录目标机、不在中转机上执行任何操作：
 // 用的是显式别名 + BatchMode，失败即放弃（不影响主流程）。
 func transitTooSlow(s settings) bool {
 	if s.transit == "" || s.transit == "<中转机>" {
