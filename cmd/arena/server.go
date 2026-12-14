@@ -335,12 +335,86 @@ func tailLines(s string, n int) []string {
 	return lines
 }
 
+// cancelForward 通过 control master 主动撤销**那一条**远端转发（SSH 协议层的
+// cancel-tcpip-forward）。这是"让中转机立刻放开端口"的正规手段：不杀进程、不等超时、
+// 也不需要在中转机上做任何操作。
+//
+// 用法要点：-O cancel 的参数必须与当初 -R 的**完整参数**一致（host:port:target），
+// 只给端口不认（实测报 "forwarding request failed: port not forwarded"）。
+func cancelForward(c serverCfg) bool {
+	_, err := runWithTimeout(5*time.Second, "ssh",
+		append(controlArgs(c, "-O", "cancel"), "-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget))...)
+	return err == nil
+}
+
+// withTempMaster 借一条临时控制连接（不带转发），用于没有现成 socket 时的
+// cancel / 探测；用完关掉。
+func withTempMaster(c serverCfg, fn func(masterArgs []string) error) error {
+	sock := filepath.Join(os.TempDir(), fmt.Sprintf("arena-tmp-%d.sock", c.RemotePort))
+	_ = os.Remove(sock)
+	defer os.Remove(sock)
+	master := []string{
+		"-M", "-S", sock,
+		"-fN",
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "IdentitiesOnly=yes",
+		"-o", "ControlPersist=no",
+		"-p", strconv.Itoa(c.TransitPort),
+		c.TransitUser + "@" + c.TransitHost,
+	}
+	if _, err := runWithTimeout(10*time.Second, "ssh", master...); err != nil {
+		return err
+	}
+	args := []string{
+		"-S", sock,
+		"-o", "BatchMode=yes",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "IdentitiesOnly=yes",
+		"-p", strconv.Itoa(c.TransitPort),
+	}
+	err := fn(args)
+	exit := append(append([]string{}, args...), "-O", "exit", c.TransitUser+"@"+c.TransitHost)
+	_, _ = runWithTimeout(5*time.Second, "ssh", exit...)
+	return err
+}
+
+// doTunnelClose 在不杀任何进程的前提下释放中转机端口：
+// 借一条临时 master，按"与 -R 完全相同的参数"发 -O cancel。
+// cancel 只能撤销**本连接自己申请**的转发，所以不会误伤别人的端口（安全）；
+// 对本程序自己的残留场景有效。
+func doTunnelClose(c serverCfg) int {
+	ok := false
+	_ = withTempMaster(c, func(masterArgs []string) error {
+		if _, err := runWithTimeout(5*time.Second, "ssh",
+			append(masterArgs, "-O", "cancel", "-R",
+				fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget))...); err == nil {
+			ok = true
+		}
+		return nil
+	})
+	if ok {
+		mark(cOK, "OK", fmt.Sprintf("已撤销转发：127.0.0.1:%d（中转机端口已放开）", c.RemotePort))
+		return 0
+	}
+	mark(cWarn, "WARN", fmt.Sprintf("没有可撤销的转发（端口 %d 不是由本会话申请的，或中转机上的残留已超出协议可撤销范围）", c.RemotePort))
+	return 1
+}
+
 func doTunnelStop(c serverCfg) int {
 	sock := serverSocketPath(c.RemotePort)
 	hadMaster := false
 	if _, err := os.Stat(sock); err == nil {
 		hadMaster = true
-		// 假死时 -O exit 自己也可能卡住：给个短超时，超时就跳过、交给下面的兜底 kill
+		// 关键顺序：先 cancel 转发（让中转机立刻放开端口），再 exit 关闭连接。
+		// 反过来（先杀进程/先 exit）就来不及取消，端口会被中转机 sshd 绑到它自己超时。
+		if !cancelForward(c) {
+			fmt.Println("   -O cancel 未确认（继续 exit）")
+		}
 		exitOut, exitErr := runWithTimeout(8*time.Second, "ssh", controlArgs(c, "-O", "exit")...)
 		out, err := exitOut, exitErr
 		if err != nil {
@@ -495,6 +569,7 @@ const exitCodePortBusy = 3
 // 不做这一步时，本机断网式关机，sshd 会留成半关闭的孤儿，把端口占住直到超时。
 func doTunnelShutdown(c serverCfg) int {
 	if alive, _ := checkSocket(c); alive {
+		cancelForward(c) // 先撤销转发，再断连接（顺序很重要）
 		_, _ = runWithTimeout(5*time.Second, "ssh", controlArgs(c, "-O", "exit")...)
 	}
 	// 没有 control master 时（例如 run 模式），直接给 ssh 进程发 TERM：
@@ -518,6 +593,7 @@ func runServer(args []string) int {
 		fmt.Println("  tunnel start|stop|restart|status|run")
 		fmt.Println("  doctor              隧道健康/疑似假死（本地判断）")
 		fmt.Println("  shutdown            关机前主动断开隧道（让中转机立刻释放端口）")
+		fmt.Println("  close               撤销中转机上的转发（不杀进程，协议层 cancel）")
 		return 2
 	}
 	c := loadServerCfg()
@@ -549,6 +625,8 @@ func runServer(args []string) int {
 		return doServerDoctor(c, args[1:])
 	case "shutdown":
 		return doTunnelShutdown(c)
+	case "close":
+		return doTunnelClose(c)
 	case "-h", "--help":
 		fmt.Println("用法：arena server <tunnel|doctor> ...")
 		return 0

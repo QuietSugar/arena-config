@@ -97,9 +97,15 @@ loginctl enable-linger "$USER"     # 不登录也常驻
 | systemd `ExecStop=arena server shutdown` | 正常关机/注销/停服务时主动断连 |
 | `run` 退出码 3 + `RestartPreventExitStatus=3` | 端口被占时不无限重启，日志写明处理办法 |
 
-**无法自愈的唯一场景**：本机**非正常**消失（断电、`kill -9`、宿主强制回收）且已经过去了
-30 秒检测窗口 —— 此时 ssh 已尽力，但若已死进程仍没把断连送到，残留只能等中转机 sshd 自己超时。
-到这一步才需要人工 `kill <那个 sshd>`（不要重启 sshd）。
+**终止顺序是重点**：`stop` / `shutdown` 都**先发 `-O cancel -R <host:port:target>`**
+（SSH 协议层的 `cancel-tcpip-forward`，让中转机立刻放开端口），**再** `-O exit` 关连接。
+反过来先杀进程就会留下孤儿 —— 之前的残留都是这个顺序导致的。
+
+**协议层清理**：`arena server close` 可借一条临时控制连接，按"与 `-R` 完全相同的参数"
+发 `-O cancel`。cancel 只撤销**本连接自己申请的**转发，不会误伤别人的端口。
+
+**仍无法自愈的场景**：本机被强制断电 / 内核崩溃，任何用户态代码都跑不了。那种情况只能等
+中转机 sshd 自己超时，或人工清理（这也是唯一需要动中转机的情形）。
 
 > 判断是否属于这个场景：`arena server tunnel run` 会打印
 > `端口 <p> 在中转机上已被占用 —— 多半是上一次会话的孤儿` 并给出在中转机上的只读排查命令。
