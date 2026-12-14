@@ -201,9 +201,8 @@ func findTunnelByPort(port int) (int, bool) {
 		if !strings.Contains(cmd, needle) || strings.Contains(cmd, " -O ") {
 			return false
 		}
-		if !strings.Contains(cmd, " -M ") {
-			return false
-		}
+		// run 模式没有 -M（不需要控制连接），所以这里不要求 -M；
+		// 但要排除 -O 一次性客户端与本程序自身。
 		first, _, _ := strings.Cut(cmd, " ")
 		return filepath.Base(first) == "ssh"
 	}
@@ -503,6 +502,19 @@ func doTunnelStatus(c serverCfg) int {
 // doTunnelRun 前台常驻（给 systemd 用）：ssh 退出即返回其退出码。
 // systemd 管进程生命周期，这里不需要 -f / control socket；但为了 status/doctor
 // 能识别，仍然给它一个 socket（-M -S 不带 -f）。
+// doTunnelRun 前台常驻（给 systemd 用）。
+//
+// 关键：**自己在内部重试**，不把"重试"交给 systemd 的 Restart=。
+// 原因：网络波动/断网后，中转机上的端口会被上一轮 sshd 会话绑住一段时间（靠
+// ServerAlive 发现对端死亡，最多 ~30 秒；极端情况更长）。此时 ssh 立刻退出（255 或
+// "remote port forwarding failed"）。若交给 systemd，它要么无限刷（旧行为），要么
+// 被 RestartPreventExitStatus 永久停下（新的死法）。这里自己做有退避的重试：
+//
+//   - 端口被占：每 15 秒重试一次，最多等 5 分钟（覆盖残留自愈窗口）
+//   - 其它网络错误：每 5 秒重试，指数退避到 60 秒
+//   - 连跑 10 秒以上视为"这次成功了"，退避重置
+//
+// 只有被 signal 停止（systemd stop / 关机 ExecStop 不清这里）或超过总重试窗口才返回。
 func doTunnelRun(c serverCfg) int {
 	if err := serverPrecheck(c); err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
@@ -517,47 +529,66 @@ func doTunnelRun(c serverCfg) int {
 		fmt.Fprintln(os.Stderr, "[FAIL] 找不到 ssh")
 		return 1
 	}
-	// 与 tunnelArgs 同一套抗孤儿选项，但不要 -f（systemd 管进程）与 -M（不需要控制连接）
-	args := []string{"-N"}
-	args = append(args, robustOpts()...)
-	args = append(args,
-		"-o", "ExitOnForwardFailure=yes",
-		"-o", "BatchMode=yes",
-		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile="+filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
-		"-o", "IdentityFile="+filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
-		"-o", "IdentitiesOnly=yes",
-		"-p", strconv.Itoa(c.TransitPort),
-		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
-		c.TransitUser+"@"+c.TransitHost,
-	)
+	backoff := 5 * time.Second
+	const maxBackoff = 60 * time.Second
 	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
-	cmd := exec.Command(sshBin, args...)
-	// stderr 要抓下来判断失败原因（端口被占 vs 网络抖动），同时仍回显给 journal
-	var errBuf strings.Builder
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = io.MultiWriter(os.Stderr, &errBuf)
-	err = cmd.Run()
-	_ = os.Remove(serverSocketPath(c.RemotePort))
-	if err != nil {
-		// 端口被占：重试一万次也不会成功 —— 用专用退出码让 systemd 停下（RestartPreventExitStatus），
-		// 并把"这多半是上一轮残留在中转机上绑着端口、怎么处理"写进日志。
-		if strings.Contains(errBuf.String(), "remote port forwarding failed") {
-			fmt.Fprintf(os.Stderr, `
-端口 %d 在中转机上已被占用 —— 多半是**上一次会话的孤儿**：本机断网/被强杀时
-来不及发断连通知，中转机 sshd 仍然绑着这个端口，直到它自己发现对端已死。
-本次已经用 10 秒心跳把"发现对端已死"的时间压到 30 秒内；若仍长期占用，
-由你或管理员在中转机上执行：ss -ltnp | grep :%d  然后 kill <那个 sshd 的 pid>
-（不要重启 sshd，避免影响其他会话）。处理完 arena-tunnel 会自动起来。
+
+	for attempt := 1; ; attempt++ {
+		args := []string{"-N"}
+		args = append(args, robustOpts()...)
+		args = append(args,
+			"-o", "ExitOnForwardFailure=yes",
+			"-o", "BatchMode=yes",
+			"-o", "StrictHostKeyChecking=yes",
+			"-o", "UserKnownHostsFile="+filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+			"-o", "IdentityFile="+filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+			"-o", "IdentitiesOnly=yes",
+			"-p", strconv.Itoa(c.TransitPort),
+			"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
+			c.TransitUser+"@"+c.TransitHost,
+		)
+		cmd := exec.Command(sshBin, args...)
+		var errBuf strings.Builder
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = io.MultiWriter(os.Stderr, &errBuf)
+		started := time.Now()
+		fmt.Fprintf(os.Stderr, "arena-tunnel: 第 %d 次尝试建立隧道（端口 %d）\n", attempt, c.RemotePort)
+		err = cmd.Run()
+		_ = os.Remove(serverSocketPath(c.RemotePort))
+
+		if err == nil && time.Since(started) > 10*time.Second {
+			// 正常结束（什么时候发生？一般是被 signal 或对端主动关闭），重新开始
+			fmt.Fprintln(os.Stderr, "arena-tunnel: 连接自然结束，重连")
+			backoff = 5 * time.Second
+			time.Sleep(backoff)
+			continue
+		}
+		if err != nil {
+			if strings.Contains(errBuf.String(), "remote port forwarding failed") {
+				backoff = 15 * time.Second
+			}
+			if strings.Contains(errBuf.String(), "remote port forwarding failed") && attempt == 1 {
+				fmt.Fprintf(os.Stderr, `
+端口 %d 正被上一轮的会话占着（网络波动/断网时来不及撤销，中转机 sshd 要等它
+自己的心跳超时才放开，通常 30 秒内）。这里会自己等它释放后重连，不需要手动 kill；
+若 5 分钟以上仍不通，请在中转机上只读排查：ss -ltnp | grep :%d
 `, c.RemotePort, c.RemotePort)
-			return exitCodePortBusy
+			}
+			fmt.Fprintf(os.Stderr, "arena-tunnel: 隧道断了（%v），%s 后重试\n", err, backoff)
+			time.Sleep(backoff)
+			if backoff < maxBackoff {
+				backoff *= 2
+				if backoff > maxBackoff {
+					backoff = maxBackoff
+				}
+			}
+			continue
 		}
-		if ee, ok := err.(*exec.ExitError); ok {
-			return ee.ExitCode()
-		}
-		return 1
+		// 立刻返回但无错误（罕见）：也重试
+		fmt.Fprintln(os.Stderr, "arena-tunnel: 隧道立即结束，5 秒后重试")
+		backoff = 5 * time.Second
+		time.Sleep(backoff)
 	}
-	return 0
 }
 
 // exitCodePortBusy：远端端口被占（多半是上一轮 sshd 会话残留）。

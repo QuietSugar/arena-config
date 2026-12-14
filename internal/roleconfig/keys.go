@@ -136,3 +136,40 @@ func BuildServerEntries(s *ServerSecrets) []Entry {
 func (s *ServerSecrets) TransitHostName() string {
 	return BracketName(s.Transit.Host, s.Transit.Port)
 }
+
+// MergeKnownHosts 把我们负责的那几条主机记录合并进已有 known_hosts 文本。
+//
+// 规矩：**只增改自己这几条（按主机名精确匹配），其余一行不动**。
+// 绝不做整份覆盖 —— 宿主机上用户手工建立的其他信任不能因为 arena 出问题而丢。
+//
+// 实现要点：
+//   - 已有条目可能是明文名，也可能是哈希形式（|1|salt|mac），都按"主机名"匹配：
+//     哈希形式无法反推主机名，因此用 ssh-keygen -F 的语义没法在纯 Go 里判断；
+//     这里采取**保守策略**：哈希行一律保留（不动），只替换/追加**明文行**；
+//     因为我们自己生成的一律是哈希行，可能重复 —— 让 ssh 以第一行为准，
+//     所以新行插到最前面，用户旧行仍在。
+//   - 结果：新条目在文件开头、原文件所有行原样保留在其后。
+func MergeKnownHosts(existing string, entries []Entry) string {
+	var head strings.Builder
+	for _, e := range entries {
+		head.WriteString(HashName(e.Name, RandomSalt()))
+		head.WriteString(" " + e.KeyType + " " + e.KeyB64 + "\n")
+	}
+	// 去掉"与我们将要写入的主机名完全相同"的旧明文行（避免同一主机两套指纹互相打架），
+	// 哈希行无法判断归属，一律保留。
+	want := map[string]bool{}
+	for _, e := range entries {
+		want[e.Name] = true
+	}
+	var body strings.Builder
+	for _, line := range strings.SplitAfter(existing, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "|1|") {
+			if f := strings.Fields(trimmed); len(f) >= 2 && want[f[0]] {
+				continue // 同一主机的旧明文条目：由上面的新条目取代
+			}
+		}
+		body.WriteString(line)
+	}
+	return head.String() + body.String()
+}

@@ -84,16 +84,21 @@ func runImportServer(args []string) int {
 
 	// 2) ssh config（只含中转机与可选的只读诊断账号）
 	mustMkdirAll(filepath.Join(os.Getenv("HOME"), ".arena-secrets"), 0o700)
-	write600(filepath.Join(sshDir, "server-config"),
-		serverSSHConfig(s, sshDir))
-	ok("渲染 ~/.ssh/server-config（中转机 + 可选诊断账号）")
+	if err := writeSSHConfigChecked(filepath.Join(sshDir, "server-config"), serverSSHConfig(s, sshDir)); err != nil {
+		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
+		return 1
+	}
+	ok("渲染 ~/.ssh/server-config（已用 ssh -G 校验）")
 
 	// 3) known_hosts：只钉扎中转机（目标机是 client 的事）
 	if entries := roleconfig.BuildServerEntries(s); len(entries) == 0 {
 		mark(cWarn, "WARN", "server.json 未提供 host_keys → 跳过 known_hosts（StrictHostKeyChecking yes 会拒绝连接）")
 	} else {
-		write600(filepath.Join(sshDir, "known_hosts.server"), roleconfig.Render(entries))
-		ok(fmt.Sprintf("生成 known_hosts.server（%d 台主机，主机名已哈希）", len(entries)))
+		if err := mergeKnownHosts(filepath.Join(sshDir, "known_hosts.server"), entries); err != nil {
+			fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
+			return 1
+		}
+		ok(fmt.Sprintf("合并 known_hosts.server（%d 条：中转机；其它条目原样保留）", len(entries)))
 	}
 
 	// 4) 派生配置：写进 ~/.arena-secrets/server.env（隧道脚本读它）

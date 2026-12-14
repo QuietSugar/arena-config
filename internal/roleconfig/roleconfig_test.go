@@ -183,3 +183,58 @@ func TestHashNameVector(t *testing.T) {
 		t.Errorf("HashName 向量不符：\n got %s\nwant %s", got, want)
 	}
 }
+
+// 宿主机已有的 known_hosts 内容不能因 arena 出问题而丢：
+// 合并时只动自己的条目，其它一律原样保留。
+func TestMergeKnownHostsPreservesOthers(t *testing.T) {
+	existing := "# 用户自己的注释\n" +
+		"example.com <keytype> <keyblob-user-own>\n" +
+		"|1|abcdefghijklmnopqrstuv=|FEDCBA9876543210fedcba== <keytype> <keyblob-hashed>\n" +
+		"\n" +
+		"10.0.0.9 <keytype> <keyblob-other>\n"
+	entries := []Entry{
+		{Name: "[127.0.0.1]:2224", KeyType: "ssh-ed25519", KeyB64: "<target-key>"},
+		{Name: "203.0.113.10", KeyType: "ssh-ed25519", KeyB64: "<transit-key>"},
+	}
+	got := MergeKnownHosts(existing, entries)
+
+	for _, keep := range []string{
+		"# 用户自己的注释",
+		"example.com <keytype> <keyblob-user-own>",
+		"|1|abcdefghijklmnopqrstuv=|FEDCBA9876543210fedcba== <keytype>",
+		"10.0.0.9 <keytype> <keyblob-other>",
+	} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("原有条目被弄丢了：%q\n--- 结果 ---\n%s", keep, got)
+		}
+	}
+	// 自己的两条要在（哈希形式，无法直接比字符串，只验证条数增长与顺序）
+	if n := strings.Count(got, "\n"); n < 5 {
+		t.Errorf("新条目似乎没写进去（行数 %d）", n)
+	}
+	if !strings.HasPrefix(got, "|1|") {
+		t.Error("新条目应写在文件开头（sshd 以第一匹配为准）")
+	}
+}
+
+// 同一主机的旧**明文**条目应被新条目取代，避免两套指纹打架；
+// 哈希形式无法判断归属，必须原样保留。
+func TestMergeKnownHostsReplacesPlainSameHost(t *testing.T) {
+	existing := "203.0.113.10 <keytype> <keyblob-old>\n" +
+		"203.0.113.11 <keytype> <keyblob-keep>\n"
+	got := MergeKnownHosts(existing, []Entry{{Name: "203.0.113.10", KeyType: "ssh-ed25519", KeyB64: "<new-key>"}})
+	if strings.Contains(got, "<keyblob-old>") {
+		t.Errorf("同一主机的旧明文条目应被替换：\n%s", got)
+	}
+	if !strings.Contains(got, "203.0.113.11 <keytype> <keyblob-keep>") {
+		t.Errorf("其它主机不能被删：\n%s", got)
+	}
+}
+
+// 空文件/不存在时等价于只写自己的条目。
+func TestMergeKnownHostsEmpty(t *testing.T) {
+	got := MergeKnownHosts("", []Entry{{Name: "h", KeyType: "<kt>", KeyB64: "X"}})
+	if !strings.HasPrefix(got, "|1|") || !strings.HasSuffix(got, " <kt> X\n") {
+		t.Errorf("空文件时只应写新条目：%q", got)
+	}
+}

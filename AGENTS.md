@@ -129,6 +129,13 @@ arena check                                            # 确认连通
 - `arena env` 只输出非机密概况（别名/默认路径/有无 GitHub）。
 - 老的单份 `secrets.json` 已废弃；拆分用 `scripts/migrate-role-secrets.sh`。
 
+### ③¾ known_hosts 只能合并，不能整份覆盖
+
+`arena import-client` / `import-server` 写 known_hosts 必须走 `roleconfig.MergeKnownHosts`：
+**只增改自己负责的条目**（client: target/transit；server: transit），其它行原样保留；
+读取失败时宁可不写。理由：宿主机上用户手工建立的 SSH 信任不能因为 arena 出问题而丢。
+`import-server` 另用独立文件 `known_hosts.server`，与 client 的完全隔离。
+
 ### ④ 代码同步用 arena sync，不要用 ssh 写文件
 
 ```bash

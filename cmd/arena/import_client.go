@@ -92,16 +92,22 @@ func runImportClient(args []string) int {
 		fmt.Fprintf(os.Stderr, "[FAIL] 渲染 ssh config：%v\n", err)
 		return 1
 	}
-	write600(filepath.Join(sshDir, "config"), cfg)
-	ok("渲染 ~/.ssh/config")
+	if err := writeSSHConfigChecked(filepath.Join(sshDir, "config"), cfg); err != nil {
+		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
+		return 1
+	}
+	ok("渲染 ~/.ssh/config（已用 ssh -G 校验）")
 
 	// 3) known_hosts（主机名哈希）
 	entries := roleconfig.BuildClientEntries(c)
 	if len(entries) == 0 {
 		mark(cWarn, "WARN", "client.json 未提供 host_keys → 跳过 known_hosts（StrictHostKeyChecking yes 将拒绝连接）")
 	} else {
-		write600(filepath.Join(sshDir, "known_hosts"), roleconfig.Render(entries))
-		ok(fmt.Sprintf("生成 known_hosts（%d 台主机，主机名已哈希）", len(entries)))
+		if err := mergeKnownHosts(filepath.Join(sshDir, "known_hosts"), entries); err != nil {
+			fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
+			return 1
+		}
+		ok(fmt.Sprintf("合并 known_hosts（%d 条：target/transit；其它条目原样保留）", len(entries)))
 	}
 
 	// 4) 派生配置（只放 client 需要的东西；不含任何隧道内部细节）

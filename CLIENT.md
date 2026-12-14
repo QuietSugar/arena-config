@@ -87,6 +87,17 @@ arena check      # 期望：[OK] 可达：<目标机> <用户>
 
 ## 4. 安全边界（client 侧）
 
+### known_hosts 只增改自己的两条，**不会覆盖你已有的信任**
+
+```
+arena import-client  →  合并进 ~/.ssh/known_hosts，只增改 target / transit 两条
+arena import-server  →  合并进 ~/.ssh/known_hosts.server（独立文件），只动中转机一条
+```
+
+- 其它主机、注释、空行**原样保留**；
+- 读不到既有文件时（权限等原因）**宁可不写**，也不会整份覆盖；
+- 换成"合并"之前的那一版会整份重写，你手工加过的主机会丢 —— 已修。
+
 - **client 不知道隧道内部**：`client.json` 的 `target.hostname` 只能是 `127.0.0.1`/`localhost`；
   真实目标机地址只存在于 server 端。解析层会直接拒绝非环回值。
 - **不要读** `~/.ssh/`、`~/.arena-secrets/`（里面有私钥与明文配置）。
