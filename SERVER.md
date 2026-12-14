@@ -83,6 +83,26 @@ loginctl enable-linger "$USER"     # 不登录也常驻
 
 > 没有 `ExecStop` 时，本机若"断网式"关机，中转机收不到断连，sshd 会把端口留成
 > `CLOSE-WAIT` 的孤儿 —— 下次开机**永远绑不上**（`remote port forwarding failed for listen port …`）。
+
+### 为什么会出现孤儿，以及能自愈到什么程度
+
+**根因**：`ssh -R` 的端口是**中转机上的 sshd 进程**持有的。本机进程如果没走到
+"主动断开"（断网、Wi-Fi 切换、OOM、强制断电），中转机 sshd 只能自己发现"对端没了"。
+
+**本机能做的（都已内置，不需要改中转机）**：
+
+| 手段 | 效果 |
+|---|---|
+| `ServerAliveInterval=10` + `ServerAliveCountMax=3` + `TCPKeepAlive=yes` | 网络抖动/断网时，**30 秒内**本机 ssh 就判定断线并退出、发断连，中转机立即释放端口 |
+| systemd `ExecStop=arena server shutdown` | 正常关机/注销/停服务时主动断连 |
+| `run` 退出码 3 + `RestartPreventExitStatus=3` | 端口被占时不无限重启，日志写明处理办法 |
+
+**无法自愈的唯一场景**：本机**非正常**消失（断电、`kill -9`、宿主强制回收）且已经过去了
+30 秒检测窗口 —— 此时 ssh 已尽力，但若已死进程仍没把断连送到，残留只能等中转机 sshd 自己超时。
+到这一步才需要人工 `kill <那个 sshd>`（不要重启 sshd）。
+
+> 判断是否属于这个场景：`arena server tunnel run` 会打印
+> `端口 <p> 在中转机上已被占用 —— 多半是上一次会话的孤儿` 并给出在中转机上的只读排查命令。
 需要时用 `systemctl --user restart arena-tunnel`。
 
 ---

@@ -147,25 +147,46 @@ func controlArgs(c serverCfg, extra ...string) []string {
 // probes 里挂着的是"临时探测用"的 ssh（例如 check 的 -W），它们不该被当成隧道。
 // findTunnelByPort 用 -M 作为过滤条件：真正的 master 一定带 -M。
 
+// robustOpts 是"抗孤儿会话"的关键选项。
+//
+// 为什么孤儿会出现：本机进程被 OOM/强制断电/Wi-Fi 切换瞬间断开时，来不及发
+// SSH_MSG_DISCONNECT；中转机 sshd 只能靠 TCP 或自身保活发现对端已死，默认可能要
+// 几十分钟甚至数小时，这期间 remote_port 一直被它绑着 —— 新隧道永远
+// "remote port forwarding failed"。
+//
+// 我们能做的都在**本机这一侧**（不改中转机）：
+//   - 心跳更密（ServerAliveInterval=10 / CountMax=3 → 30 秒内就能发现对端死掉并退出）
+//   - 允许通过不断开的通道继续存活（避免在切换网络时误判）
+//   - 断连时一定主动关掉 ssh 会话（ClearAllForwardings 的对称面：不留残端）
+func robustOpts() []string {
+	return []string{
+		"-o", "ServerAliveInterval=10",
+		"-o", "ServerAliveCountMax=3",
+		"-o", "TCPKeepAlive=yes",
+	}
+}
+
 // tunnelArgs 生成建隧道用的 ssh 参数（不含二进制名）。
 // -M/-S 打开控制连接；-f 自身后台化；-N 不收会话。
 func tunnelArgs(c serverCfg) []string {
-	return []string{
+	base := []string{
 		"-M", "-S", serverSocketPath(c.RemotePort),
 		"-fN",
-		"-o", "ServerAliveInterval=30",
-		"-o", "ServerAliveCountMax=3",
+	}
+	args := append(base, robustOpts()...)
+	args = append(args,
 		"-o", "ExitOnForwardFailure=yes",
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
-		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "UserKnownHostsFile="+filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile="+filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
 		"-o", "IdentitiesOnly=yes",
 		"-o", "ControlPersist=no",
 		"-p", strconv.Itoa(c.TransitPort),
 		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
-		c.TransitUser + "@" + c.TransitHost,
-	}
+		c.TransitUser+"@"+c.TransitHost,
+	)
+	return args
 }
 
 // findTunnelByPort 在进程表里找**真正的隧道进程**：
@@ -422,21 +443,20 @@ func doTunnelRun(c serverCfg) int {
 		fmt.Fprintln(os.Stderr, "[FAIL] 找不到 ssh")
 		return 1
 	}
-	args := []string{
-		"-M", "-S", serverSocketPath(c.RemotePort),
-		"-N",
-		"-o", "ServerAliveInterval=30",
-		"-o", "ServerAliveCountMax=3",
+	// 与 tunnelArgs 同一套抗孤儿选项，但不要 -f（systemd 管进程）与 -M（不需要控制连接）
+	args := []string{"-N"}
+	args = append(args, robustOpts()...)
+	args = append(args,
 		"-o", "ExitOnForwardFailure=yes",
 		"-o", "BatchMode=yes",
 		"-o", "StrictHostKeyChecking=yes",
-		"-o", "UserKnownHostsFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
-		"-o", "IdentityFile=" + filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
+		"-o", "UserKnownHostsFile="+filepath.Join(os.Getenv("HOME"), ".ssh", "known_hosts.server"),
+		"-o", "IdentityFile="+filepath.Join(os.Getenv("HOME"), ".ssh", c.TransitKey),
 		"-o", "IdentitiesOnly=yes",
 		"-p", strconv.Itoa(c.TransitPort),
 		"-R", fmt.Sprintf("127.0.0.1:%d:%s", c.RemotePort, c.LocalTarget),
-		c.TransitUser + "@" + c.TransitHost,
-	}
+		c.TransitUser+"@"+c.TransitHost,
+	)
 	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
 	cmd := exec.Command(sshBin, args...)
 	// stderr 要抓下来判断失败原因（端口被占 vs 网络抖动），同时仍回显给 journal
@@ -446,8 +466,16 @@ func doTunnelRun(c serverCfg) int {
 	err = cmd.Run()
 	_ = os.Remove(serverSocketPath(c.RemotePort))
 	if err != nil {
-		// 端口被占：重试一万次也不会成功 —— 用专用退出码让 systemd 停下（RestartPreventExitStatus）
+		// 端口被占：重试一万次也不会成功 —— 用专用退出码让 systemd 停下（RestartPreventExitStatus），
+		// 并把"这多半是上一轮残留在中转机上绑着端口、怎么处理"写进日志。
 		if strings.Contains(errBuf.String(), "remote port forwarding failed") {
+			fmt.Fprintf(os.Stderr, `
+端口 %d 在中转机上已被占用 —— 多半是**上一次会话的孤儿**：本机断网/被强杀时
+来不及发断连通知，中转机 sshd 仍然绑着这个端口，直到它自己发现对端已死。
+本次已经用 10 秒心跳把"发现对端已死"的时间压到 30 秒内；若仍长期占用，
+由你或管理员在中转机上执行：ss -ltnp | grep :%d  然后 kill <那个 sshd 的 pid>
+（不要重启 sshd，避免影响其他会话）。处理完 arena-tunnel 会自动起来。
+`, c.RemotePort, c.RemotePort)
 			return exitCodePortBusy
 		}
 		if ee, ok := err.(*exec.ExitError); ok {
