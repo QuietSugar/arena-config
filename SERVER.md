@@ -75,6 +75,14 @@ loginctl enable-linger "$USER"     # 不登录也常驻
 ```
 
 **交给 systemd 管时不要再用 `arena server tunnel start`**（会重复起、抢端口）。
+
+### 关机不会留残留
+
+`ExecStop` 会在关机/注销前排空隧道：有 control socket 时发 `-O exit`，
+否则给 ssh 进程发 TERM（ssh 会先发断连通知）。中转机的 sshd 收到后立即回收会话、释放端口。
+
+> 没有 `ExecStop` 时，本机若"断网式"关机，中转机收不到断连，sshd 会把端口留成
+> `CLOSE-WAIT` 的孤儿 —— 下次开机**永远绑不上**（`remote port forwarding failed for listen port …`）。
 需要时用 `systemctl --user restart arena-tunnel`。
 
 ---

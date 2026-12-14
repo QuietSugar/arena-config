@@ -25,6 +25,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -210,6 +211,31 @@ func findTunnelByPort(port int) (int, bool) {
 	return 0, false
 }
 
+// findAllByPort 找出所有"带 -R 127.0.0.1:<port>:" 的 ssh 进程（不论有没有 -M）。
+// stop 用它清理上一轮留下的、socket 之外仍绑着端口的残留。
+func findAllByPort(port int) []int {
+	needle := fmt.Sprintf("-R 127.0.0.1:%d:", port)
+	var out []int
+	if entries, err := os.ReadDir("/proc"); err == nil {
+		for _, e := range entries {
+			pid := atoiOr(e.Name(), 0)
+			if pid <= 0 || pid == os.Getpid() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
+			if err != nil {
+				continue
+			}
+			cmd := strings.TrimSpace(strings.ReplaceAll(string(b), "\x00", " "))
+			first, _, _ := strings.Cut(cmd, " ")
+			if filepath.Base(first) == "ssh" && strings.Contains(cmd, needle) && !strings.Contains(cmd, " -O ") {
+				out = append(out, pid)
+			}
+		}
+	}
+	return out
+}
+
 func serverPrecheck(c serverCfg) error {
 	if c.TransitHost == "" || c.TransitUser == "" {
 		return fmt.Errorf("缺中转机配置：先运行 arena import-server（或设置 ARENA_SERVER_TRANSIT_HOST）")
@@ -315,6 +341,15 @@ func doTunnelStop(c serverCfg) int {
 			time.Sleep(300 * time.Millisecond)
 		}
 	}
+	// 兜底②：上一轮可能留下"没有 -M 的 -R"进程（例如旧版启动方式、或 sshd 残留），
+	// 它们同样绑着中转机的端口，一并收掉。
+	for _, pid := range findAllByPort(c.RemotePort) {
+		_ = syscallKill(pid)
+		time.Sleep(200 * time.Millisecond)
+		if _, still := os.Stat(fmt.Sprintf("/proc/%d", pid)); still == nil {
+			_ = syscallKill9(pid)
+		}
+	}
 	// 兜底：run 模式（systemd）拉起的隧道没有 socket，按进程表收尾
 	if pid, ok := findTunnelByPort(c.RemotePort); ok {
 		_ = syscallKill(pid)
@@ -404,14 +439,46 @@ func doTunnelRun(c serverCfg) int {
 	}
 	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
 	cmd := exec.Command(sshBin, args...)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	// stderr 要抓下来判断失败原因（端口被占 vs 网络抖动），同时仍回显给 journal
+	var errBuf strings.Builder
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = io.MultiWriter(os.Stderr, &errBuf)
 	err = cmd.Run()
 	_ = os.Remove(serverSocketPath(c.RemotePort))
 	if err != nil {
+		// 端口被占：重试一万次也不会成功 —— 用专用退出码让 systemd 停下（RestartPreventExitStatus）
+		if strings.Contains(errBuf.String(), "remote port forwarding failed") {
+			return exitCodePortBusy
+		}
 		if ee, ok := err.(*exec.ExitError); ok {
 			return ee.ExitCode()
 		}
 		return 1
+	}
+	return 0
+}
+
+// exitCodePortBusy：远端端口被占（多半是上一轮 sshd 会话残留）。
+// 配合 systemd 的 RestartPreventExitStatus，避免无限重启刷日志。
+const exitCodePortBusy = 3
+
+// doTunnelShutdown 在**系统关机/注销前**主动收掉隧道：
+// 发 SSH_MSG_DISCONNECT，让中转机的 sshd 立刻回收会话、释放端口。
+// 不做这一步时，本机断网式关机，sshd 会留成半关闭的孤儿，把端口占住直到超时。
+func doTunnelShutdown(c serverCfg) int {
+	if alive, _ := checkSocket(c); alive {
+		_, _ = runWithTimeout(5*time.Second, "ssh", controlArgs(c, "-O", "exit")...)
+	}
+	// 没有 control master 时（例如 run 模式），直接给 ssh 进程发 TERM：
+	// ssh 收到 TERM 会先发断连通知再退出，sshd 也会立刻释放转发。
+	for _, pid := range findAllByPort(c.RemotePort) {
+		_ = syscallKill(pid)
+	}
+	for i := 0; i < 20; i++ {
+		if len(findAllByPort(c.RemotePort)) == 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 	return 0
 }
@@ -421,7 +488,8 @@ func runServer(args []string) int {
 	if len(args) == 0 {
 		fmt.Println("用法：arena server <tunnel|doctor> ...")
 		fmt.Println("  tunnel start|stop|restart|status|run")
-		fmt.Println("  doctor [--json]     中转机只读诊断（白名单命令）")
+		fmt.Println("  doctor              隧道健康/疑似假死（本地判断）")
+		fmt.Println("  shutdown            关机前主动断开隧道（让中转机立刻释放端口）")
 		return 2
 	}
 	c := loadServerCfg()
@@ -451,6 +519,8 @@ func runServer(args []string) int {
 		}
 	case "doctor":
 		return doServerDoctor(c, args[1:])
+	case "shutdown":
+		return doTunnelShutdown(c)
 	case "-h", "--help":
 		fmt.Println("用法：arena server <tunnel|doctor> ...")
 		return 0
