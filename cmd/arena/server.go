@@ -530,7 +530,7 @@ func doTunnelRun(c serverCfg) int {
 		return 1
 	}
 	backoff := 5 * time.Second
-	const maxBackoff = 60 * time.Second
+	const maxBackoff = 15 * time.Second // 断网/换网络很常见，封顶别太大（原 60s 空窗太长）
 	mustMkdirAll(filepath.Dir(serverSocketPath(c.RemotePort)), 0o700)
 
 	for attempt := 1; ; attempt++ {
@@ -564,6 +564,13 @@ func doTunnelRun(c serverCfg) int {
 			continue
 		}
 		if err != nil {
+			// 这次连接活了多久（上次成功→本次失败）：>30s 说明它曾稳定工作过，
+			// 这次断开多半是本机断网/Wi-Fi 切换 → 网络恢复后要尽快重连，退避重置 2 秒。
+			ran := time.Since(started)
+			if ran > 30*time.Second {
+				backoff = 2 * time.Second
+			}
+
 			if strings.Contains(errBuf.String(), "remote port forwarding failed") {
 				backoff = 15 * time.Second
 			}
@@ -574,7 +581,8 @@ func doTunnelRun(c serverCfg) int {
 若 5 分钟以上仍不通，请在中转机上只读排查：ss -ltnp | grep :%d
 `, c.RemotePort, c.RemotePort)
 			}
-			fmt.Fprintf(os.Stderr, "arena-tunnel: 隧道断了（%v），%s 后重试\n", err, backoff)
+			fmt.Fprintf(os.Stderr, "arena-tunnel: 隧道断了（%v，持续 %s），%s 后重试\n",
+				err, ran.Round(time.Second), backoff)
 			time.Sleep(backoff)
 			if backoff < maxBackoff {
 				backoff *= 2
