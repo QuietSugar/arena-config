@@ -84,6 +84,31 @@ loginctl enable-linger "$USER"     # 不登录也常驻
 > 没有 `ExecStop` 时，本机若"断网式"关机，中转机收不到断连，sshd 会把端口留成
 > `CLOSE-WAIT` 的孤儿 —— 下次开机**永远绑不上**（`remote port forwarding failed for listen port …`）。
 
+### 中转机侧的一次性配置（关键）
+
+**客户端侧做不了这件事**：本机断网后心跳发不出去，中转机必须**自己**发现客户端已死。
+在中转机 `/etc/ssh/sshd_config` 加 2 行（在第一个 `Match` 之前）：
+
+```sshconfig
+ClientAliveInterval 15     # 每 15 秒探测一次客户端
+ClientAliveCountMax 3       # 连续 3 次无响应（≈45 秒）→ 回收该会话、释放 remote_port
+```
+
+```bash
+sudo sshd -t && sudo systemctl reload sshd    # reload（非 restart）：平滑生效
+sudo sshd -T | grep -i clientalive            # 期望 15 / 3
+```
+
+> 该配置只对**新连接**生效；正在运行的旧会话仍按旧参数。已存在的孤儿需要 `kill <那个 sshd pid>` 一次。
+> 默认值 `ClientAliveInterval 0` = **永不探测**，这正是孤儿会话长期占着端口的根因。
+
+**已验证（2026-12-15）**：本机 `iptables DROP` 到中转机 55 秒（无 FIN）后撤除
+→ 中转机 sshd 自动回收会话（2224 释放）→ 本机 `run` 10 秒内重连成功。
+之前没有这两行时，同样的操作会留下孤儿、`run` 重试 878 次仍不通，必须人工 kill。
+
+> ⚠️ 仍是极端情况：**强制断电/内核崩溃**时两边都跑不了代码，只能等 sshd 的 TCP keepalive 超时。
+> 有效性需长期观察：偶发残留时先看 `sshd -T | grep clientalive` 是否仍为 15/3。
+
 ### 为什么会出现孤儿，以及能自愈到什么程度
 
 **根因**：`ssh -R` 的端口是**中转机上的 sshd 进程**持有的。本机进程如果没走到

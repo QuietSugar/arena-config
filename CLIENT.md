@@ -77,7 +77,7 @@ arena check      # 期望：[OK] 可达：<目标机> <用户>
 
 | ssh 报错 | 含义 | 做法 |
 |---|---|---|
-| `banner exchange` 超时 / `kex_exchange_identification` | 反向隧道断了 | **把原话交给用户**，让他到 server 端跑 `arena server tunnel restart`。隧道参数是 server 的职责，client 不碰 |
+| `banner exchange` 超时 / `kex_exchange_identification` | 反向隧道断了 | **把原话交给用户**，让他到 server 端跑 `arena server tunnel restart`（断网后通常会自动重连，等十几秒再试）。隧道参数是 server 的职责，client 不碰 |
 | `channel 0: open failed: connect failed: Connection refused` | 同上（隧道没在听） | 同上 |
 | `Permission denied (publickey)` | 隧道通了，认证失败 | 私钥不完整或权限过宽 → 重新 `arena import-client`；仍失败让用户查 authorized_keys |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | 主机指纹变了 | **停下问用户**，绝不 `ssh-keygen -R`，也不要关严格校验 |
