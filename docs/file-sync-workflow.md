@@ -173,6 +173,10 @@ ControlPersist 10m
 会自动回退到新建连接（3.5s 成功），**不会**抛出难读的 socket 错误 —— 因此不影响
 「只凭 ssh 报错判断隧道状态」的纪律。
 
+**切换 client 套（重新 import 另一份 client.json）时**：别名仍是 `target`，旧 ControlMaster
+（`~/.ssh/cm/target.sock`）若还活着，新连接会被复用到旧目标。先 `ssh -O exit target`
+或清掉 `~/.ssh/cm/*.sock`；`arena import-client` 目前不会自动清。
+
 ---
 
 ## 7. 远端的 git 操作

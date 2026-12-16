@@ -221,6 +221,8 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 
 - **换 json（轮换密钥/换环境）**：直接重新 `arena import-server` / `import-client`，幂等更新 arena 自己的派生文件。
   密钥内容变了（同名但不同）会被**拒绝**，不会悄悄覆盖：换一个 `arena_*` / `*_arena` 名字，或确认后加 `--force`（旧文件先备份）。
+  **client 端换了目标（重新 import 另一份 client.json）时**，先 `ssh -O exit target` 或删掉
+  `~/.ssh/cm/*.sock`：ControlPath 按别名 `target` 生成，旧 ControlMaster 会把连接复用到旧目标。
 - **known_hosts 里多出几条非 ed25519 的条目**：正常，不是指纹变了。json 只钉扎
   ed25519 一把；若你环境的 ssh 配置启用了 `UpdateHostKeys`，连接成功后 OpenSSH 会让服务端
   用已信任的密钥跨签证明其他类型密钥（ecdsa/rsa 等）再学入文件。严格校验仍锚在钉扎的

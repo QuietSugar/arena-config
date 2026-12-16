@@ -61,6 +61,10 @@ arena check      # 期望：[OK] 可达：<目标机> <用户>
 > **连接复用**：`~/.ssh/config` 里 target 已开 `ControlMaster auto`（socket 在 `~/.ssh/cm/`），
 > 第一次握手后，后续 `ssh` / `arena check` / `arena sync` 都复用同一条连接，快很多；
 > 空闲 10 分钟才回收。想看连接状态：`ssh -O check target`；主动释放：`ssh -O exit target`。
+>
+> ⚠️ **切换 client 套（重新 import 另一份 client.json）前**：别名仍是 `target`，
+> ControlMaster socket（`~/.ssh/cm/target.sock`）可能还挂着旧目标的连接 → 先
+> `ssh -O exit target`，或删掉 `~/.ssh/cm/*.sock`（`import-client` 目前不会自动清）。
 | 看 push 会改什么（**必看**） | `arena sync diff <远端路径>` |
 | 推回去 | `arena sync push <远端路径>` |
 | 在远端跑本地脚本 | `arena sync run ./script.sh [参数...]` |
