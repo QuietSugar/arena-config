@@ -113,33 +113,24 @@ func runBootstrap(args []string) int {
 	cmDir := filepath.Join(sshDir, "cm")
 	mustMkdirAll(cmDir, 0o700)
 	cleanStaleSockets(cmDir)
-	keyPath := resolveIdentityFile(sshDir, env["ARENA_TARGET_ALIAS"])
+	keyPath := resolveIdentityFile(env["ARENA_TARGET_ALIAS"])
 	if keyPath == "" {
 		add("fail", "私钥不存在 → 请把 client.json 交给用户或从备份恢复，然后运行 arena import-client")
 	} else {
 		_ = os.Chmod(sshDir, 0o700)
-		// 先记下"修之前"私钥权限是否过宽（后面的归一化会把所有私钥压成 600，之后就看不出问题了）
-		loosePrivs := []string{}
-		if st, err := os.Stat(keyPath); err == nil && st.Mode().Perm()&0o077 != 0 {
-			loosePrivs = append(loosePrivs, fmt.Sprintf("%s(%04o)", filepath.Base(keyPath), st.Mode().Perm()))
-		}
-		entries, _ := os.ReadDir(sshDir)
-		for _, e := range entries {
-			st, err := e.Info()
-			if err != nil || st.IsDir() {
-				continue
-			}
-			if strings.HasSuffix(e.Name(), ".pub") {
-				_ = os.Chmod(filepath.Join(sshDir, e.Name()), 0o644)
-			} else {
-				_ = os.Chmod(filepath.Join(sshDir, e.Name()), 0o600)
-			}
-		}
-		if len(loosePrivs) > 0 {
+		// 只收紧 arena 自己的私钥（target/transit/github 别名在 ssh 配置里指向的那几把）。
+		// 用户自己的密钥和 ~/.ssh 里的其它文件一律不碰（issue #24）；收紧前先记下哪些过宽，之后如实报告。
+		owned := arenaKeyFiles(execSSHG, os.Getenv("HOME"),
+			orDefault(env["ARENA_TARGET_ALIAS"], roleconfig.TargetAlias), roleconfig.TransitAlias, roleconfig.GithubAlias)
+		loosePrivs := tightenPrivateKeys(owned)
+		switch {
+		case len(loosePrivs) > 0:
 			add("warn", "私钥权限过宽 → 已改为 600："+strings.Join(loosePrivs, ", ")+
 				"；ssh 会拒绝使用宽权限私钥，改完应可连")
-		} else {
+		case len(owned) > 0:
 			add("ok", "私钥权限 600")
+		default:
+			add("warn", "ssh 配置里没有 arena 的别名（target/transit），没有 arena 的私钥可检查 → 先运行 arena import-client")
 		}
 		if exp := env["ARENA_EXPECTED_PUBKEY"]; exp != "" {
 			if err := roleconfig.CheckExpectedPubkey(keyPath, exp); err != nil {
@@ -272,26 +263,23 @@ func parseExportsFile() map[string]string {
 	return parseExports(string(b))
 }
 
-// resolveIdentityFile 用 ssh -G 找别名实际使用的私钥；找不到退回 ~/.ssh/id_ed25519。
-// 这比盲猜文件名聪明：合并式布局（密钥改名 .arena）也能配对到正确的钥匙。
-func resolveIdentityFile(sshDir, alias string) string {
+// resolveIdentityFile 返回 arena 的 target 别名在 ssh 配置里实际使用的私钥；
+// 别名没配（没导入过 / 受管区块被删了）或私钥文件不在，返回 ""。
+//
+// 不再退回 ~/.ssh/id_ed25519：那是用户自己的密钥，不是 arena 的（issue #24）。
+// 退回它的后果不只是"报错不准"——bootstrap 会拿它去做 expected_pubkey 比对，
+// 对着用户自己的密钥报"私钥与预期公钥不匹配"，还劝人"不要自己生成新密钥"。
+func resolveIdentityFile(alias string) string {
+	return resolveIdentityFileWith(execSSHG, os.Getenv("HOME"), alias)
+}
+
+// resolveIdentityFileWith 同上，ssh -G 可注入（测试用）。
+func resolveIdentityFileWith(sshG func(alias string) (string, error), home, alias string) string {
 	if alias == "" {
-		alias = "target"
+		alias = roleconfig.TargetAlias
 	}
-	if out, err := execSSHG(alias); err == nil {
-		for _, l := range strings.Split(out, "\n") {
-			if v, found := strings.CutPrefix(l, "identityfile "); found {
-				p := strings.TrimSpace(strings.Split(v, " ")[0])
-				p = strings.Replace(p, "~", os.Getenv("HOME"), 1)
-				if st, err := os.Stat(p); err == nil && !st.IsDir() {
-					return p
-				}
-			}
-		}
-	}
-	fallback := filepath.Join(sshDir, "id_ed25519")
-	if _, err := os.Stat(fallback); err == nil {
-		return fallback
+	if files := arenaKeyFiles(sshG, home, alias); len(files) > 0 {
+		return files[0]
 	}
 	return ""
 }

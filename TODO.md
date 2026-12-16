@@ -2,7 +2,9 @@
 
 > 每个 Phase 开工前先扫一眼这里。做完一项勾一项。
 
-- [ ] `arena import --merge`：把合并式安装（`Include` 拼回、冲突密钥 `.arena` 改名）做成一等能力，替代现在手工挪移-拼回流程
+- [x] `arena import --merge`：已被 #24 取代——导入**默认就是合并式**：`config` 只写受管区块、`known_hosts` 只增改自己的行、
+  同名异内容的密钥整体拒绝（改名进 `arena_*`/`*_arena` 命名空间，或显式 `--force` 并先备份），不再有"手工挪移-拼回"。规则见 [docs/ssh-ownership.md](docs/ssh-ownership.md)
+  （没有采用 `Include` 方案：受管区块直接放在 `config` 里，不要求用户改自己的 ssh 配置结构）
 - [ ] `arena sync` 原生 SFTP 实现：去掉 rsync 运行时依赖（rsync 参数语义见 docs/file-sync-workflow.md 第 2 节，移植时逐条对齐）
 - [ ] `arena scan` 机密熵值/相似度检测：补纯模式串匹配抓不住的漏
 - [x] `arena scan` 元数据检查对 rebase 过敏：改为**提交者比作者晚 >24h（`ARENA_SCAN_METADATA_SKEW_HOURS` 可调）才算问题**；amend/rebase 的正常偏差只提示不计入退出码；时间倒流仍一律报

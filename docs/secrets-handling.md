@@ -116,6 +116,7 @@ arena import-client
 
 导入脚本会：写入密钥（权限 600）→ 校验私钥↔公钥配对 → 渲染 ssh config →
 用**主机公钥**生成 `known_hosts`（主机名哈希）→ 写派生配置与模式串 → 渲染 `AGENTS.local.md`（仅 client）。
+写 `~/.ssh` 时只维护 arena 自己的那一份（密钥不覆盖、config 只写受管区块、known_hosts 只增改自己的行），见 [ssh-ownership.md](ssh-ownership.md)。
 旧的单份 `secrets.json` 已废弃，迁移用 `scripts/migrate-role-secrets.sh`。
 
 **粘贴即视为进入对话记录。** 需要更严格的话，让用户把 JSON 放到磁盘上、只告诉你路径。

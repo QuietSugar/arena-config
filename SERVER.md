@@ -46,6 +46,10 @@ arena server tunnel status     # 期望 running (127.0.0.1:<port> -> <local_targ
 
 启动时会提示 `client.json 的 target.port 必须等于 <port>` —— 这是**唯一需要和 client 对齐的值**。
 
+> **导入不会覆盖你 `~/.ssh` 里已有的东西**：先打印写盘计划，同名但内容不同的密钥会整个拒绝
+> （推荐把 JSON 里的密钥取名 `arena_*` / `*_arena`；确认可替换再加 `--force`，旧文件先备份）；
+> `server-config` 只写 arena 受管区块，`known_hosts.server` 只增改自己的那一条。规则见 [docs/ssh-ownership.md](docs/ssh-ownership.md)。
+
 ---
 
 ## 2. 让它常驻（推荐 systemd）

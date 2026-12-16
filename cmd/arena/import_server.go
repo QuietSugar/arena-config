@@ -9,9 +9,13 @@
 //	arena import-server                        # 读 ~/.arena-secrets/server.json
 //	arena import-server --from-json FILE
 //	arena import-server --check                # 导入后自检（跑一次隧道连通性）
+//	arena import-server --force                # 允许覆盖 ~/.ssh 里已有的同名不同内容文件（先备份）
 //	arena import-server --print-schema
 //
-// 退出码：0 成功 / 1 失败（JSON/校验/渲染错误）/ 2 用法错误。
+// 写 ~/.ssh 的规则（issue #24，详见 sshown.go）：只维护 arena 自己的那一份 ——
+// 密钥遇到「同名不同内容」整个导入拒绝；server-config 只写受管区块；known_hosts.server 只增改自己的条目。
+//
+// 退出码：0 成功 / 1 失败（JSON/校验/渲染错误/写盘冲突）/ 2 用法错误。
 package main
 
 import (
@@ -26,7 +30,7 @@ import (
 
 func runImportServer(args []string) int {
 	var fromJSON string
-	var fromStdin, doCheck bool
+	var fromStdin, doCheck, force bool
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--from-json":
@@ -40,11 +44,14 @@ func runImportServer(args []string) int {
 			fromStdin = true
 		case "--check":
 			doCheck = true
+		case "--force", "--overwrite": // #24 里两个名字都出现过，等价
+			force = true
 		case "--print-schema":
 			fmt.Println(serverSchemaDoc)
 			return 0
 		case "-h", "--help":
-			fmt.Println("用法：arena import-server [--from-json FILE | --from-stdin] [--check]")
+			fmt.Println("用法：arena import-server [--from-json FILE | --from-stdin] [--check] [--force]")
+			fmt.Println("  --force  ~/.ssh 里已有同名但内容不同的文件时允许覆盖（旧文件先备份；别名 --overwrite）；默认整体拒绝、不写任何文件。")
 			fmt.Println("退出码：0 成功 / 1 失败 / 2 用法错误。")
 			return 0
 		default:
@@ -65,41 +72,45 @@ func runImportServer(args []string) int {
 	}
 	ok := func(m string) { mark(cOK, "OK", m) }
 
-	// 1) 密钥
+	// 1) 密钥：全部解码 + 配对校验通过后，才进入写盘规划
 	keys, err := s.DecodeKeys()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
 	}
 	sshDir := filepath.Join(os.Getenv("HOME"), ".ssh")
-	mustMkdirAll(sshDir, 0o700)
-	for _, k := range keys {
-		p := filepath.Join(sshDir, k.Name)
-		if err := os.WriteFile(p, k.Data, os.FileMode(k.Mode)); err != nil {
-			fmt.Fprintf(os.Stderr, "[FAIL] 写 %s 失败：%v\n", p, err)
-			return 1
-		}
-	}
-	ok(fmt.Sprintf("写入 %d 个密钥文件", len(keys)))
 
-	// 2) ssh config（只含中转机与可选的只读诊断账号）
-	mustMkdirAll(filepath.Join(os.Getenv("HOME"), ".arena-secrets"), 0o700)
-	if err := writeSSHConfigChecked(filepath.Join(sshDir, "server-config"), serverSSHConfig(s, sshDir)); err != nil {
-		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
-		return 1
-	}
-	ok("渲染 ~/.ssh/server-config（已用 ssh -G 校验）")
-
-	// 3) known_hosts：只钉扎中转机（目标机是 client 的事）
+	// 2) 先规划、再落盘（issue #24）：密钥不覆盖、server-config 只写受管区块、known_hosts.server 只增改自己的条目。
+	//    计划整份打印；任何一项冲突则一个字都不写。
+	//    server-config 只含中转机与可选的只读诊断账号，与 client 的 ~/.ssh/config 相互独立。
+	items := planKeyFiles(sshDir, keys, force)
+	items = append(items, planSSHConfig(sshConfigSpec{
+		Path: filepath.Join(sshDir, "server-config"), What: "ssh 配置（server）", Role: "import-server",
+		Body:          serverSSHConfig(s, sshDir),
+		Aliases:       []string{roleconfig.TransitAlias},
+		LegacyAliases: []string{roleconfig.TransitAlias},
+		Expects: []aliasExpect{{Alias: roleconfig.TransitAlias, Want: map[string]string{
+			"hostname": s.Transit.Host, "port": itoa(s.Transit.Port), "user": s.Transit.User,
+			"stricthostkeychecking": "true",
+		}}},
+		Force: force,
+	}))
+	// known_hosts.server：只钉扎中转机（目标机是 client 的事）
 	if entries := roleconfig.BuildServerEntries(s); len(entries) == 0 {
 		mark(cWarn, "WARN", "server.json 未提供 host_keys → 跳过 known_hosts（StrictHostKeyChecking yes 会拒绝连接）")
 	} else {
-		if err := mergeKnownHosts(filepath.Join(sshDir, "known_hosts.server"), entries); err != nil {
-			fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
-			return 1
-		}
-		ok(fmt.Sprintf("合并 known_hosts.server（%d 条：中转机；其它条目原样保留）", len(entries)))
+		items = append(items, planKnownHosts(filepath.Join(sshDir, "known_hosts.server"), "known_hosts（server）", entries, force))
 	}
+	if err := reviewPlan(items); err != nil {
+		return 1 // 冲突：原因与处理办法已打印；此前没有任何写入
+	}
+	mustMkdirAll(sshDir, 0o700)
+	mustMkdirAll(filepath.Join(os.Getenv("HOME"), ".arena-secrets"), 0o700)
+	if err := commitPlan(items); err != nil {
+		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
+		return 1
+	}
+	ok(fmt.Sprintf("~/.ssh 写盘完成（密钥 %d 个；server-config 只写 arena 受管区块；known_hosts.server 只增改自己的条目）", len(keys)))
 
 	// 4) 派生配置：写进 ~/.arena-secrets/server.env（隧道脚本读它）
 	secDir := filepath.Join(os.Getenv("HOME"), ".arena-secrets")
@@ -126,7 +137,7 @@ func runImportServer(args []string) int {
 // serverSSHConfig 生成 server 端专用 ssh config（独立文件，不污染 client 的 ~/.ssh/config）。
 func serverSSHConfig(s *roleconfig.ServerSecrets, sshDir string) string {
 	var b strings.Builder
-	b.WriteString("# 由 arena import-server 从 server.json 渲染 —— 不要直接改。\n")
+	b.WriteString("# 由 arena import-server 从 server.json 渲染 —— 不要直接改本区块。\n")
 	b.WriteString("# 与 client 的 ~/.ssh/config 相互独立：server 只知道中转机。\n\n")
 	b.WriteString("Host " + roleconfig.TransitAlias + "\n")
 	b.WriteString("    HostName " + s.Transit.Host + "\n")

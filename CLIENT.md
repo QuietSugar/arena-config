@@ -87,16 +87,22 @@ arena check      # 期望：[OK] 可达：<目标机> <用户>
 
 ## 4. 安全边界（client 侧）
 
-### known_hosts 只增改自己的两条，**不会覆盖你已有的信任**
+### arena 只维护 `~/.ssh` 里自己的那一份，**不会覆盖你已有的东西**
 
 ```
-arena import-client  →  合并进 ~/.ssh/known_hosts，只增改 target / transit 两条
-arena import-server  →  合并进 ~/.ssh/known_hosts.server（独立文件），只动中转机一条
+arena import-client  →  密钥：同名但内容不同 → 整个导入拒绝（--force 才覆盖，旧文件先备份）
+                        ~/.ssh/config：只写 arena-managed 受管区块，区块外原样保留
+                        ~/.ssh/known_hosts：只增改 target / transit 两条（行尾带 arena-managed 标记）
+arena import-server  →  同样的规则，作用于 server-config 与 known_hosts.server（独立文件，不碰 client 的）
 ```
 
-- 其它主机、注释、空行**原样保留**；
-- 读不到既有文件时（权限等原因）**宁可不写**，也不会整份覆盖；
-- 换成"合并"之前的那一版会整份重写，你手工加过的主机会丢 —— 已修。
+- 导入先把「写盘计划」整份打印出来（`[新建] / [更新] / [不变] / [拒绝]`）；**只要有一项冲突，一个字都不写**；
+- **密钥命名**：推荐在 JSON 里把密钥取名 `arena_*` 或 `*_arena`（如 `id_ed25519_arena`，`transit.key` / `target.key` 同步改），
+  永远不会撞上你自己的 `id_ed25519`；
+- 其它主机、注释、空行**原样保留**；读不到既有文件时**宁可不写**，也不会整份覆盖；
+- 别人已信任同一主机的**另一把**公钥 = 指纹变了：拒绝，**停下问用户**，确认 JSON 才对再 `--force`；
+- `arena bootstrap` 只收紧 arena 自己的私钥权限，不碰 `~/.ssh` 里的其它文件；
+- 完整规则：[docs/ssh-ownership.md](docs/ssh-ownership.md)。
 
 - **client 不知道隧道内部**：`client.json` 的 `target.hostname` 只能是 `127.0.0.1`/`localhost`；
   真实目标机地址只存在于 server 端。解析层会直接拒绝非环回值。

@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/QuietSugar/arena-config/internal/roleconfig"
 )
 
 // 本文件的系统侧小工具：目录/权限/自安装/仓库识别。
@@ -91,72 +89,8 @@ func cleanStaleSockets(cmDir string) {
 	}
 }
 
-// normalizeKeyPerms 权限归一：.pub → 644，其余 id_*/github_*/ *_deploy → 600；config/known_hosts → 600。
-func normalizeKeyPerms(sshDir string) {
-	for _, pat := range []string{"id_*", "*_deploy", "github_*"} {
-		matches, _ := filepath.Glob(filepath.Join(sshDir, pat))
-		for _, f := range matches {
-			st, err := os.Stat(f)
-			if err != nil || st.IsDir() {
-				continue
-			}
-			if strings.HasSuffix(f, ".pub") {
-				_ = os.Chmod(f, 0o644)
-			} else {
-				_ = os.Chmod(f, 0o600)
-			}
-		}
-	}
-	for _, name := range []string{"config", "known_hosts"} {
-		if st, err := os.Stat(filepath.Join(sshDir, name)); err == nil && !st.IsDir() {
-			_ = os.Chmod(filepath.Join(sshDir, name), 0o600)
-		}
-	}
-}
-
-// writeSSHConfigChecked 写 ssh 配置之前先落临时文件、用 `ssh -G` 让 ssh 自己解析，
-// 通过才替换正式文件 —— 避免渲染出一个 ssh 不认的配置把宿主机的 ssh 用坏。
-//
-// `ssh` 没有"只校验配置"的命令；`ssh -G <host>` 会把配置完整解析并把结果打出来，
-// 遇到非法选项就以非 0 退出（实测："Bad configuration option"）。这是客户端侧能做的校验。
-func writeSSHConfigChecked(path, content string) error {
-	tmp := path + ".check.tmp"
-	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
-		return fmt.Errorf("写临时配置 %s 失败：%w", tmp, err)
-	}
-	defer os.Remove(tmp)
-	out, err := exec.Command("ssh", "-F", tmp, "-G", "localhost").CombinedOutput()
-	if err != nil {
-		// 解析失败：不动正式文件，把 ssh 的原始报错原样给出
-		return fmt.Errorf("ssh 配置校验不通过（%s 未替换）：%s", path, strings.TrimSpace(string(out)))
-	}
-	if strings.TrimSpace(string(out)) == "" {
-		return fmt.Errorf("ssh -G 没有输出（异常），%s 未替换", path)
-	}
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		return fmt.Errorf("写 %s 失败：%w", path, err)
-	}
-	return os.Chmod(path, 0o600)
-}
-
-// mergeKnownHosts 把 entries 合并进 path 指向的 known_hosts（只增改自己的条目）。
-//
-// 绝不整份覆盖：读不到或读失败时按"空文件"处理（等价于只写自己的条目），
-// 其它条目、注释、空行原样保留。宿主机已有的手工信任不受影响。
-func mergeKnownHosts(path string, entries []roleconfig.Entry) error {
-	old, err := os.ReadFile(path)
-	if err != nil && !os.IsNotExist(err) {
-		// 读失败就不要写：宁可本次不生效，也不能覆盖掉读不到的内容
-		return fmt.Errorf("读取 %s 失败，为避免覆盖已有信任，本次不写入：%w", path, err)
-	}
-	merged := roleconfig.MergeKnownHosts(string(old), entries)
-	if merged == string(old) {
-		return nil
-	}
-	return os.WriteFile(path, []byte(merged), 0o600)
-}
-
 // writeBashrcBlock 幂等写入 PATH/KEY/VL 快捷变量，并让新 shell 自动 source env.sh（由 import-client 调用）。
+// KEY 指向 client.json 里 target.key 那把密钥（可能是 id_ed25519_arena，不一定叫 id_ed25519）。
 //
 // 两个历史坑一起修：
 //   - env.sh 头注释写着"供 shell 里 source"，但从来没人 source 它 —— 那几行等于没生效；
@@ -164,7 +98,7 @@ func mergeKnownHosts(path string, entries []roleconfig.Entry) error {
 //
 // 幂等靠「块标记」：旧版本写的块会被整块替换（而不是再追加一份），
 // 因为标记串随版本变，按老办法只检测"是否已存在"会让老用户永远停在旧块上。
-func writeBashrcBlock() {
+func writeBashrcBlock(keyName string) {
 	rc := filepath.Join(os.Getenv("HOME"), ".bashrc")
 	b, err := os.ReadFile(rc)
 	if err != nil {
@@ -174,7 +108,7 @@ func writeBashrcBlock() {
 	const end = "# <<< arena-config：快捷变量"
 	block := begin + `
 export PATH="$HOME/bin:$PATH"          # ~/bin 跨快照保留；/usr/local/bin 会丢
-export KEY="$HOME/.ssh/id_ed25519"
+export KEY="$HOME/.ssh/` + keyName + `"
 
 # 别名/中转机/默认同步路径由 arena import 写进 env.sh，这里 source 进来；文件不存在就跳过
 [ -r "$HOME/.arena-secrets/env.sh" ] && . "$HOME/.arena-secrets/env.sh"

@@ -62,6 +62,7 @@ type Entry struct {
 	Name    string
 	KeyType string
 	KeyB64  string
+	Label   string // 仅用于提示信息（target / transit）；提示里不打印真实主机名
 }
 
 // FingerprintOf 计算 key_b64 的 SHA256 指纹（与 ssh-keygen -lf 的 SHA256: 形态一致）。
@@ -118,7 +119,7 @@ func BuildClientEntries(c *ClientSecrets) []Entry {
 		default:
 			continue
 		}
-		out = append(out, Entry{Name: name, KeyType: hk.KeyType, KeyB64: hk.KeyB64})
+		out = append(out, Entry{Name: name, KeyType: hk.KeyType, KeyB64: hk.KeyB64, Label: hk.Alias})
 	}
 	return out
 }
@@ -127,7 +128,7 @@ func BuildClientEntries(c *ClientSecrets) []Entry {
 func BuildServerEntries(s *ServerSecrets) []Entry {
 	var out []Entry
 	for _, hk := range s.HostKeys {
-		out = append(out, Entry{Name: s.TransitHostName(), KeyType: hk.KeyType, KeyB64: hk.KeyB64})
+		out = append(out, Entry{Name: s.TransitHostName(), KeyType: hk.KeyType, KeyB64: hk.KeyB64, Label: TransitAlias})
 	}
 	return out
 }
@@ -137,39 +138,138 @@ func (s *ServerSecrets) TransitHostName() string {
 	return BracketName(s.Transit.Host, s.Transit.Port)
 }
 
+// KnownHostsMarker 是 arena 写进 known_hosts 行尾的注释字段（ssh 不使用注释字段）。
+// 它是「这一行是 arena 写的」的所有权标记：只有带它的行，arena 才会自行替换。
+const KnownHostsMarker = "arena-managed"
+
+// hostsFieldMatches 判断 known_hosts 行的主机名字段（逗号分隔；明文或 |1|salt|mac 哈希）是否含 name。
+// 哈希形式虽然无法反推主机名，但能**正向验证**：用该行的 salt 对候选名算 HMAC-SHA1，与行里的 mac 比较
+// （这正是 ssh-keygen -F 的做法）。通配符与否定模式不处理（arena 自己从不写它们）。
+func hostsFieldMatches(hosts, name string) bool {
+	for _, tok := range strings.Split(hosts, ",") {
+		if strings.HasPrefix(tok, "|1|") {
+			p := strings.Split(tok, "|") // "", "1", salt, mac
+			if len(p) != 4 {
+				continue
+			}
+			salt, err := base64.StdEncoding.DecodeString(p[2])
+			if err != nil {
+				continue
+			}
+			if HashName(name, salt) == tok {
+				return true
+			}
+			continue
+		}
+		if tok == name {
+			return true
+		}
+	}
+	return false
+}
+
+// khLine 是 known_hosts 里一条可解析的主机行（注释、空行、@revoked / @cert-authority 行不算）。
+type khLine struct {
+	Hosts, KeyType, KeyB64 string
+	Ours                   bool // 行尾带 KnownHostsMarker
+}
+
+func parseKnownHostsLine(line string) (khLine, bool) {
+	f := strings.Fields(strings.TrimSpace(line))
+	if len(f) < 3 || strings.HasPrefix(f[0], "#") || strings.HasPrefix(f[0], "@") {
+		return khLine{}, false
+	}
+	return khLine{Hosts: f[0], KeyType: f[1], KeyB64: f[2], Ours: len(f) >= 4 && f[3] == KnownHostsMarker}, true
+}
+
+// KnownHostsClash 描述一条「不是 arena 写的，但与要写的条目同主机、同密钥类型、公钥却不同」的行。
+// 它意味着：这台主机的公钥与你之前信任的不一样 —— 对方重装了，或者有人在中间。
+type KnownHostsClash struct {
+	Line    int    // 行号（从 1 起）
+	Label   string // target / transit
+	KeyType string
+}
+
+// KnownHostsClashes 找出 existing 里所有与 entries 冲突的、非 arena 写的行。
+func KnownHostsClashes(existing string, entries []Entry) []KnownHostsClash {
+	var out []KnownHostsClash
+	for i, line := range strings.Split(existing, "\n") {
+		l, ok := parseKnownHostsLine(line)
+		if !ok || l.Ours {
+			continue
+		}
+		for _, e := range entries {
+			if hostsFieldMatches(l.Hosts, e.Name) && l.KeyType == e.KeyType && l.KeyB64 != e.KeyB64 {
+				out = append(out, KnownHostsClash{Line: i + 1, Label: e.Label, KeyType: e.KeyType})
+			}
+		}
+	}
+	return out
+}
+
 // MergeKnownHosts 把我们负责的那几条主机记录合并进已有 known_hosts 文本。
 //
-// 规矩：**只增改自己这几条（按主机名精确匹配），其余一行不动**。
-// 绝不做整份覆盖 —— 宿主机上用户手工建立的其他信任不能因为 arena 出问题而丢。
+// 规矩：**只增改自己的条目，别人的一行不动**（issue #24）。绝不整份覆盖 ——
+// 宿主机上用户手工建立的其他信任不能因为 arena 出问题而丢。
 //
-// 实现要点：
-//   - 已有条目可能是明文名，也可能是哈希形式（|1|salt|mac），都按"主机名"匹配：
-//     哈希形式无法反推主机名，因此用 ssh-keygen -F 的语义没法在纯 Go 里判断；
-//     这里采取**保守策略**：哈希行一律保留（不动），只替换/追加**明文行**；
-//     因为我们自己生成的一律是哈希行，可能重复 —— 让 ssh 以第一行为准，
-//     所以新行插到最前面，用户旧行仍在。
-//   - 结果：新条目在文件开头、原文件所有行原样保留在其后。
+// 自己的条目靠行尾的 KnownHostsMarker 注释认出。对每条要写的 entry：
+//   - 已有等价行（同主机 + 同类型 + 同公钥；明文或哈希都认，旧版 arena 写的无标记行也算）
+//     → 原样保留那一行，不再追加（重复导入因此是幂等的）；
+//   - 带标记、同主机、公钥不同（换密钥）→ 删掉旧行，追加新行；
+//   - 其余一切 → 原样保留，包括别人写的同主机不同公钥行（那种情况用 KnownHostsClashes 检出，
+//     调用方应当拒绝，除非用户明确 --force，那时用 MergeKnownHostsForce）。
+//
+// 新条目放在文件开头（ssh 以第一匹配为准），其后是原文件的全部其余行。
 func MergeKnownHosts(existing string, entries []Entry) string {
-	var head strings.Builder
-	for _, e := range entries {
-		head.WriteString(HashName(e.Name, RandomSalt()))
-		head.WriteString(" " + e.KeyType + " " + e.KeyB64 + "\n")
-	}
-	// 去掉"与我们将要写入的主机名完全相同"的旧明文行（避免同一主机两套指纹互相打架），
-	// 哈希行无法判断归属，一律保留。
-	want := map[string]bool{}
-	for _, e := range entries {
-		want[e.Name] = true
-	}
+	return mergeKnownHosts(existing, entries, false)
+}
+
+// MergeKnownHostsForce 与 MergeKnownHosts 相同，但还会删除 KnownHostsClashes 报告的那些别人的行
+// （用户已经明确要求，调用方负责在此之前备份整个文件）。
+func MergeKnownHostsForce(existing string, entries []Entry) string {
+	return mergeKnownHosts(existing, entries, true)
+}
+
+func mergeKnownHosts(existing string, entries []Entry, replaceForeign bool) string {
+	present := make([]bool, len(entries))
 	var body strings.Builder
 	for _, line := range strings.SplitAfter(existing, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed != "" && !strings.HasPrefix(trimmed, "#") && !strings.HasPrefix(trimmed, "|1|") {
-			if f := strings.Fields(trimmed); len(f) >= 2 && want[f[0]] {
-				continue // 同一主机的旧明文条目：由上面的新条目取代
-			}
+		if dropKnownHostsLine(line, entries, present, replaceForeign) {
+			continue
 		}
 		body.WriteString(line)
 	}
+	var head strings.Builder
+	for i, e := range entries {
+		if present[i] {
+			continue
+		}
+		head.WriteString(HashName(e.Name, RandomSalt()))
+		head.WriteString(" " + e.KeyType + " " + e.KeyB64 + " " + KnownHostsMarker + "\n")
+	}
 	return head.String() + body.String()
+}
+
+// dropKnownHostsLine 判断这一行是否要被新条目取代；顺便把「已有等价条目」记进 present。
+func dropKnownHostsLine(line string, entries []Entry, present []bool, replaceForeign bool) bool {
+	l, ok := parseKnownHostsLine(line)
+	if !ok {
+		return false
+	}
+	drop, keep := false, false
+	for i, e := range entries {
+		if !hostsFieldMatches(l.Hosts, e.Name) {
+			continue
+		}
+		switch {
+		case l.KeyType == e.KeyType && l.KeyB64 == e.KeyB64:
+			present[i] = true
+			keep = true
+		case l.Ours:
+			drop = true // 自己写的、公钥或类型变了：更新
+		case replaceForeign && l.KeyType == e.KeyType:
+			drop = true // --force：别人的同类型不同公钥行
+		}
+	}
+	return drop && !keep
 }

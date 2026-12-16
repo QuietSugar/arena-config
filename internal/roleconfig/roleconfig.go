@@ -315,12 +315,25 @@ func decodeKeys(keys []SSHKey) ([]DecodedKey, error) {
 	return out, nil
 }
 
-// ValidateKeyName 拒绝路径穿越：含 "/" 或以 "." 开头的名字不允许。
+// ValidateKeyName 拒绝路径穿越（含 "/" 或以 "." 开头）和 ssh 保留文件名（config / known_hosts / authorized_keys …）。
 func ValidateKeyName(name string) error {
 	if name == "" || strings.HasPrefix(name, ".") || strings.Contains(name, "/") {
 		return fmt.Errorf("密钥名不合法：%s", name)
 	}
+	// ssh 自己的控制文件与 arena 管理的其它文件不是密钥：哪怕 --force 也不许当密钥写（issue #24）
+	if reservedKeyNames[strings.TrimSuffix(name, ".pub")] {
+		return fmt.Errorf("密钥名 %q 是 ssh 的保留文件名（不能当密钥写，否则会覆盖 ~/.ssh 里的同名控制文件）；"+
+			"请改成 arena_* 或 *_arena 之类的名字", name)
+	}
 	return nil
+}
+
+// reservedKeyNames 是 ~/.ssh 下 ssh 自己使用、或 arena 另行管理的文件/目录名。
+var reservedKeyNames = map[string]bool{
+	"config": true, "server-config": true,
+	"known_hosts": true, "known_hosts2": true, "known_hosts.server": true,
+	"authorized_keys": true, "authorized_keys2": true,
+	"environment": true, "rc": true, "cm": true,
 }
 
 // BracketName 生成 ssh 的 host 标识：22 端口省略端口号，否则 [host]:port。

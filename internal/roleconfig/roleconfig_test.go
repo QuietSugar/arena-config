@@ -217,24 +217,165 @@ func TestMergeKnownHostsPreservesOthers(t *testing.T) {
 	}
 }
 
-// 同一主机的旧**明文**条目应被新条目取代，避免两套指纹打架；
-// 哈希形式无法判断归属，必须原样保留。
-func TestMergeKnownHostsReplacesPlainSameHost(t *testing.T) {
-	existing := "203.0.113.10 <keytype> <keyblob-old>\n" +
-		"203.0.113.11 <keytype> <keyblob-keep>\n"
-	got := MergeKnownHosts(existing, []Entry{{Name: "203.0.113.10", KeyType: "ssh-ed25519", KeyB64: "<new-key>"}})
-	if strings.Contains(got, "<keyblob-old>") {
-		t.Errorf("同一主机的旧明文条目应被替换：\n%s", got)
-	}
-	if !strings.Contains(got, "203.0.113.11 <keytype> <keyblob-keep>") {
-		t.Errorf("其它主机不能被删：\n%s", got)
-	}
-}
-
 // 空文件/不存在时等价于只写自己的条目。
 func TestMergeKnownHostsEmpty(t *testing.T) {
 	got := MergeKnownHosts("", []Entry{{Name: "h", KeyType: "<kt>", KeyB64: "X"}})
-	if !strings.HasPrefix(got, "|1|") || !strings.HasSuffix(got, " <kt> X\n") {
-		t.Errorf("空文件时只应写新条目：%q", got)
+	if !strings.HasPrefix(got, "|1|") || !strings.HasSuffix(got, " <kt> X "+KnownHostsMarker+"\n") {
+		t.Errorf("空文件时只应写新条目，且带所有权标记：%q", got)
+	}
+}
+
+func khEntries() []Entry {
+	return []Entry{
+		{Name: "[127.0.0.1]:2224", KeyType: "ssh-ed25519", KeyB64: "<target-key>", Label: "target"},
+		{Name: "203.0.113.10", KeyType: "ssh-ed25519", KeyB64: "<transit-key>", Label: "transit"},
+	}
+}
+
+// 重复导入必须幂等：第二次合并不再追加，文件一个字节都不变。
+func TestMergeKnownHostsIsIdempotent(t *testing.T) {
+	const user = "# 我的\nexample.com ssh-ed25519 <mine>\n"
+	first := MergeKnownHosts(user, khEntries())
+	if got := strings.Count(first, KnownHostsMarker); got != 2 {
+		t.Fatalf("第一次应写 2 条带标记的行，实际 %d：\n%s", got, first)
+	}
+	if again := MergeKnownHosts(first, khEntries()); again != first {
+		t.Errorf("重复合并改动了文件：\n--- 第一次 ---\n%s\n--- 第二次 ---\n%s", first, again)
+	}
+}
+
+// 旧版 arena 写的是哈希行、没有标记：只要主机 + 类型 + 公钥都相同，就认作已存在，不再追加第二份。
+func TestMergeKnownHostsRecognizesLegacyHashedLine(t *testing.T) {
+	e := khEntries()
+	legacy := HashName(e[1].Name, []byte("0123456789abcdefghij")) + " ssh-ed25519 <transit-key>\n"
+	got := MergeKnownHosts(legacy, e)
+	if !strings.HasSuffix(got, legacy) {
+		t.Errorf("旧版哈希行应原样保留在后：\n%s", got)
+	}
+	if n := strings.Count(got, "\n"); n != 2 { // 旧的 transit 1 行 + 新追加的 target 1 行
+		t.Errorf("transit 已有等价行，不应再追加：共 %d 行\n%s", n, got)
+	}
+}
+
+// 自己写的（带标记）行，换公钥时被替换；哈希行靠正向验证认出是同一台主机；别人的行不受牵连。
+func TestMergeKnownHostsReplacesOwnOnKeyChange(t *testing.T) {
+	e := khEntries()
+	mine := HashName(e[0].Name, RandomSalt()) + " ssh-ed25519 <old-target-key> " + KnownHostsMarker + "\n"
+	other := HashName("other.example.com", RandomSalt()) + " ssh-ed25519 <other-key>\n"
+	got := MergeKnownHosts(mine+other, e)
+	if strings.Contains(got, "<old-target-key>") {
+		t.Errorf("自己写的旧行应被替换：\n%s", got)
+	}
+	if !strings.Contains(got, other) {
+		t.Errorf("别人的行必须原样保留：\n%s", got)
+	}
+	if !strings.Contains(got, "<target-key> "+KnownHostsMarker) {
+		t.Errorf("新公钥没写进去：\n%s", got)
+	}
+}
+
+// issue #24 / AGENTS ③：别人写的、同主机同类型但公钥不同的行 = 指纹变了。
+// 默认绝不动它（MergeKnownHosts）；调用方用 KnownHostsClashes 检出并拒绝；--force 才用 MergeKnownHostsForce 替换。
+func TestKnownHostsForeignClashIsNeverSilentlyReplaced(t *testing.T) {
+	e := khEntries()
+	// 明文
+	plain := "203.0.113.10 ssh-ed25519 <their-transit-key>\n"
+	// 哈希、无标记
+	hashed := HashName("[127.0.0.1]:2224", []byte("0123456789abcdefghij")) + " ssh-ed25519 <their-target-key>\n"
+	// 同主机但密钥类型不同：不算冲突
+	otherType := "203.0.113.10 ssh-rsa <their-rsa-key>\n"
+	unrelated := "203.0.113.11 ssh-ed25519 <unrelated>\n"
+	existing := "# 头\n" + plain + hashed + otherType + unrelated
+
+	clashes := KnownHostsClashes(existing, e)
+	if len(clashes) != 2 {
+		t.Fatalf("应检出 2 处冲突（明文 transit、哈希 target），实际 %v", clashes)
+	}
+	labels := map[string]int{}
+	for _, c := range clashes {
+		labels[c.Label]++
+		if c.Line < 2 {
+			t.Errorf("行号不对：%+v", c)
+		}
+	}
+	if labels["transit"] != 1 || labels["target"] != 1 {
+		t.Errorf("冲突应分别指向 transit / target：%v", labels)
+	}
+
+	// 默认合并：别人的行一行都不能少
+	got := MergeKnownHosts(existing, e)
+	for _, keep := range []string{plain, hashed, otherType, unrelated, "# 头\n"} {
+		if !strings.Contains(got, keep) {
+			t.Errorf("默认合并丢了别人的行 %q：\n%s", keep, got)
+		}
+	}
+	// --force：只替换冲突的那两行；同主机不同类型、无关主机、注释都保留
+	forced := MergeKnownHostsForce(existing, e)
+	for _, gone := range []string{"<their-transit-key>", "<their-target-key>"} {
+		if strings.Contains(forced, gone) {
+			t.Errorf("--force 应替换冲突行（%s）：\n%s", gone, forced)
+		}
+	}
+	for _, keep := range []string{otherType, unrelated, "# 头\n"} {
+		if !strings.Contains(forced, keep) {
+			t.Errorf("--force 不该动非冲突行 %q：\n%s", keep, forced)
+		}
+	}
+	// 自己的带标记行不算「别人的冲突」
+	own := HashName("203.0.113.10", RandomSalt()) + " ssh-ed25519 <old> " + KnownHostsMarker + "\n"
+	if c := KnownHostsClashes(own, e); len(c) != 0 {
+		t.Errorf("arena 自己写的行换公钥不算冲突：%v", c)
+	}
+}
+
+// 其它不会被当成主机行的东西：@revoked / @cert-authority / 空行 / 只有两个字段的残行，一律原样保留。
+func TestMergeKnownHostsLeavesMarkersAndJunkAlone(t *testing.T) {
+	junk := "@revoked 203.0.113.10 ssh-ed25519 <revoked-key>\n" +
+		"@cert-authority *.example.com ssh-ed25519 <ca>\n\n" +
+		"203.0.113.10 ssh-ed25519\n"
+	got := MergeKnownHosts(junk, khEntries())
+	if !strings.HasSuffix(got, junk) {
+		t.Errorf("特殊行/残行应原样保留：\n%s", got)
+	}
+	if c := KnownHostsClashes(junk, khEntries()); len(c) != 0 {
+		t.Errorf("特殊行/残行不应报冲突：%v", c)
+	}
+}
+
+func TestHostsFieldMatches(t *testing.T) {
+	salt := []byte("0123456789abcdefghij")
+	h := HashName("203.0.113.10", salt)
+	for _, tc := range []struct {
+		hosts, name string
+		want        bool
+	}{
+		{"203.0.113.10", "203.0.113.10", true},
+		{"a.example.com,203.0.113.10", "203.0.113.10", true},
+		{"203.0.113.100", "203.0.113.10", false},
+		{h, "203.0.113.10", true},
+		{h, "203.0.113.11", false},
+		{"|1|!!!|bad", "203.0.113.10", false}, // 坏的哈希串：不匹配，不 panic
+		{"|1|onlytwo", "203.0.113.10", false},
+	} {
+		if got := hostsFieldMatches(tc.hosts, tc.name); got != tc.want {
+			t.Errorf("hostsFieldMatches(%q, %q) = %v，期望 %v", tc.hosts, tc.name, got, tc.want)
+		}
+	}
+}
+
+// 密钥名只能是密钥：路径穿越、隐藏文件、ssh 控制文件名（含 .pub 变体）一律拒绝。
+func TestValidateKeyName(t *testing.T) {
+	for _, bad := range []string{
+		"", ".hidden", "../x", "a/b", "/etc/passwd",
+		"config", "server-config", "known_hosts", "known_hosts.server", "authorized_keys", "authorized_keys.pub", "cm", "environment", "rc",
+	} {
+		if err := ValidateKeyName(bad); err == nil {
+			t.Errorf("ValidateKeyName(%q) 应拒绝", bad)
+		}
+	}
+	for _, good := range []string{"id_ed25519", "id_ed25519.pub", "id_ed25519_arena", "arena_main", "github_deploy", "myconfig"} {
+		if err := ValidateKeyName(good); err != nil {
+			t.Errorf("ValidateKeyName(%q) 不应拒绝：%v", good, err)
+		}
 	}
 }

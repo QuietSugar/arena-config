@@ -6,11 +6,11 @@ const clientSchemaDoc = `client.json 结构（arena-client/1）
 {
   "schema": "arena-client/1",
   "ssh_keys": [
-    { "name": "id_ed25519",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
-    { "name": "id_ed25519.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
+    { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
+    { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
   ],
-  "transit": { "host": "<中转机>", "port": 22, "user": "<登录用户>", "key": "id_ed25519" },
-  "target":  { "hostname": "127.0.0.1", "port": <remote_port>, "user": "<目标机用户>", "key": "id_ed25519" },
+  "transit": { "host": "<中转机>", "port": 22, "user": "<登录用户>", "key": "id_ed25519_arena" },
+  "target":  { "hostname": "127.0.0.1", "port": <remote_port>, "user": "<目标机用户>", "key": "id_ed25519_arena" },
   "host_keys": [
     { "alias": "target",  "key_type": "ssh-ed25519", "key_b64": "<目标机 host key>", "fingerprint": "SHA256:..." },
     { "alias": "transit", "key_type": "ssh-ed25519", "key_b64": "<中转机 host key>", "fingerprint": "SHA256:..." }
@@ -26,6 +26,13 @@ const clientSchemaDoc = `client.json 结构（arena-client/1）
   * target.port 必须等于 server.json 的 forward.remote_port（由 server 决定）
   * host_keys 只接受 alias = target / transit
 
+~/.ssh 写盘规则（只维护 arena 自己的那一份，详见 docs/ssh-ownership.md）：
+  * 推荐把 ssh_keys[].name 放进 arena 命名空间（arena_* 或 *_arena，如 id_ed25519_arena），
+    transit.key / target.key 同步改 —— 永远不会撞上你自己的 id_ed25519
+  * ~/.ssh 里已有同名但内容不同的文件 → 整个导入拒绝、一个字都不写；确认可替换再加 --force（旧文件先备份）
+  * 密钥名不能是 config / known_hosts / authorized_keys 等 ssh 保留名
+  * ~/.ssh/config 只写 arena-managed 受管区块；known_hosts 只增改带 arena-managed 标记的行
+
 ⚠️ base64 不是加密；整份 JSON 是明文，泄漏即全部泄漏。`
 
 // serverSchemaDoc 是 arena import-server --print-schema 的输出。
@@ -34,10 +41,10 @@ const serverSchemaDoc = `server.json 结构（arena-server/1）
 {
   "schema": "arena-server/1",
   "ssh_keys": [
-    { "name": "id_ed25519",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
-    { "name": "id_ed25519.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
+    { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
+    { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
   ],
-  "transit": { "host": "<中转机>", "port": 22, "user": "<登录用户>", "key": "id_ed25519" },
+  "transit": { "host": "<中转机>", "port": 22, "user": "<登录用户>", "key": "id_ed25519_arena" },
   "forward": { "remote_port": 2224, "local_target": "localhost:22" },   // 或 <内网IP>:22
   "host_keys": [
     { "key_type": "ssh-ed25519", "key_b64": "<中转机 host key>", "fingerprint": "SHA256:..." }
@@ -48,5 +55,12 @@ const serverSchemaDoc = `server.json 结构（arena-server/1）
   * forward.remote_port 是权威值，client.json 的 target.port 必须与之一致
   * forward.local_target 是真实目标（client 永远看不到）
   * 中转机排查只允许 agent 交互式只读（ssh transit），程序不得在中转机上执行命令
+
+~/.ssh 写盘规则（只维护 arena 自己的那一份，详见 docs/ssh-ownership.md）：
+  * 推荐把 ssh_keys[].name 放进 arena 命名空间（arena_* 或 *_arena，如 id_ed25519_arena），
+    transit.key 同步改 —— 永远不会撞上你自己的 id_ed25519
+  * ~/.ssh 里已有同名但内容不同的文件 → 整个导入拒绝、一个字都不写；确认可替换再加 --force（旧文件先备份）
+  * 密钥名不能是 config / known_hosts / authorized_keys 等 ssh 保留名
+  * ~/.ssh/server-config 只写 arena-managed 受管区块；known_hosts.server 只增改带 arena-managed 标记的行
 
 ⚠️ base64 不是加密；整份 JSON 是明文，泄漏即全部泄漏。`

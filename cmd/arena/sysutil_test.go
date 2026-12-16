@@ -26,10 +26,10 @@ func TestWriteBashrcBlockIdempotent(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeBashrcBlock()
+	writeBashrcBlock("id_ed25519")
 	first := readRC(t, home)
-	writeBashrcBlock()
-	writeBashrcBlock()
+	writeBashrcBlock("id_ed25519")
+	writeBashrcBlock("id_ed25519")
 	third := readRC(t, home)
 
 	if first != third {
@@ -63,7 +63,7 @@ func TestWriteBashrcBlockMigratesLegacyBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	writeBashrcBlock()
+	writeBashrcBlock("id_ed25519")
 	got := readRC(t, home)
 	if strings.Contains(got, "grep -oP") {
 		t.Errorf("旧 VL 行没被替换：\n%s", got)
@@ -79,5 +79,27 @@ func TestWriteBashrcBlockMigratesLegacyBlock(t *testing.T) {
 	}
 	if !strings.Contains(got, ">>> arena-config") {
 		t.Error("新块未写入")
+	}
+}
+
+// KEY 必须指向 client.json 里 target.key 那把密钥：密钥改名进 arena 命名空间后，
+// 不能再指向用户自己的 id_ed25519；改名重导入时整块替换而不是叠加。
+func TestWriteBashrcBlockKeyFollowsKeyName(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, ".bashrc"), []byte("alias ll='ls'\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeBashrcBlock("id_ed25519")
+	writeBashrcBlock("id_ed25519_arena")
+	got := readRC(t, home)
+	if !strings.Contains(got, `export KEY="$HOME/.ssh/id_ed25519_arena"`) {
+		t.Errorf("KEY 没有指向 arena 的密钥：\n%s", got)
+	}
+	if strings.Contains(got, `.ssh/id_ed25519"`) {
+		t.Errorf("旧的 KEY 行没被替换（会指向用户自己的密钥）：\n%s", got)
+	}
+	if n := strings.Count(got, ">>> arena-config：快捷变量"); n != 1 || !strings.Contains(got, "alias ll='ls'") {
+		t.Errorf("应整块替换且不动其它内容（块 %d 个）：\n%s", n, got)
 	}
 }

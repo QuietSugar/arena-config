@@ -60,8 +60,14 @@ arena server doctor            # 隧道健康 / 疑似假死（本地判断，�
 > - 从老的单份 `secrets.json` 迁移：`bash scripts/migrate-role-secrets.sh <旧文件> <输出目录>`。
 > - sync 省略远端路径时默认落到 `/tmp/arena`（安全默认，`--delete` 也只动这里）。
 
-导入会做：写密钥（含配对校验）→ 渲染 ssh 配置 → 生成哈希 known_hosts →
+导入会做：校验 JSON 并解码密钥（含配对校验）→ 打印**写盘计划**（有冲突则整体不写）→
+落密钥 → 把 ssh 配置写进 arena 受管区块 → 把主机公钥合并进 known_hosts →
 写派生配置 → 启用 pre-commit 钩子 → 自安装到 `~/bin`。
+
+**arena 只维护 `~/.ssh` 里自己的那一份**：你已有的同名密钥、你自己的 Host 段、你信任的主机一律不动。
+遇到「同名但内容不同」的密钥，整个导入会拒绝；推荐在 JSON 里把密钥取名 `arena_*` / `*_arena`
+（如 `id_ed25519_arena`），确认旧文件可以被替换时才加 `--force`（旧文件先备份）。
+规则全文：[docs/ssh-ownership.md](docs/ssh-ownership.md)。
 在仓库目录里跑还会渲染出 `AGENTS.local.md`（环境专属规则）。
 
 ### 从旧格式迁移（自定义 alias → 固定 target / transit / github）
@@ -88,7 +94,8 @@ arena server doctor            # 隧道健康 / 疑似假死（本地判断，�
 | `hosts.target` / `host_keys` 里区分多台机器 | 目标机条目可加 `"hostname"` / `"port"` | 用它们指向另一台机器（同机多隧道时钉扎不同指纹） |
 | `hosts.<自定义>.key`: 不存在的密钥名 | 与本文件 `ssh_keys[].name` 完全一致 | 写错以前只会在 `ssh` 时报 `identity file not accessible` |
 
-改完重新 `arena import-client` 即可幂等覆盖。仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
+改完重新 `arena import-client` 即可（重复导入是幂等的：arena 自己的那份被更新，你的内容不动）。
+仍然不通就按[下一节](#4-连不上时怎么办)读 ssh 原文。
 
 ```bash
 arena check     # 期望：[OK] 可达：<主机名> <用户>
@@ -177,7 +184,8 @@ arena sync ssh 'cd <路径> && <验证命令>'   # 5. 远端验证
 
 ## 5. 其他场景
 
-- **换 json（轮换密钥/换环境）**：直接重新 `arena import-server` / `import-client`，幂等覆盖派生文件。
+- **换 json（轮换密钥/换环境）**：直接重新 `arena import-server` / `import-client`，幂等更新 arena 自己的派生文件。
+  密钥内容变了（同名但不同）会被**拒绝**，不会悄悄覆盖：换一个 `arena_*` / `*_arena` 名字，或确认后加 `--force`（旧文件先备份）。
 - **known_hosts 里多出几条非 ed25519 的条目**：正常，不是指纹变了。json 只钉扎
   ed25519 一把；若你环境的 ssh 配置启用了 `UpdateHostKeys`，连接成功后 OpenSSH 会让服务端
   用已信任的密钥跨签证明其他类型密钥（ecdsa/rsa 等）再学入文件。严格校验仍锚在钉扎的

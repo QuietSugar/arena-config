@@ -129,12 +129,22 @@ arena check                                            # 确认连通
 - `arena env` 只输出非机密概况（别名/默认路径/有无 GitHub）。
 - 老的单份 `secrets.json` 已废弃；拆分用 `scripts/migrate-role-secrets.sh`。
 
-### ③¾ known_hosts 只能合并，不能整份覆盖
+### ③¾ `~/.ssh` 只维护 arena 自己的那一份（所有权规则）
 
-`arena import-client` / `import-server` 写 known_hosts 必须走 `roleconfig.MergeKnownHosts`：
-**只增改自己负责的条目**（client: target/transit；server: transit），其它行原样保留；
-读取失败时宁可不写。理由：宿主机上用户手工建立的 SSH 信任不能因为 arena 出问题而丢。
-`import-server` 另用独立文件 `known_hosts.server`，与 client 的完全隔离。
+`arena import-client` / `import-server` 写 `~/.ssh` 下的**任何**文件，都必须走 `cmd/arena/sshown.go`
+的「先规划、再落盘」（`plan*` → `reviewPlan` → `commitPlan`），不得直接 `os.WriteFile`
+（`TestImportersDoNotWriteFilesDirectly` 守着）。只增改自己负责的部分，别人的原样保留；读取失败时宁可不写。
+理由：宿主机上用户手工建立的 SSH 密钥、配置、信任不能因为 arena 出问题而丢。
+
+| 文件 | 规则 |
+|---|---|
+| 密钥 | 同名**不同内容** → 整个导入拒绝、一个字都不写；`--force` 才覆盖，且先备份；符号链接/目录永远拒绝；`config`、`known_hosts`、`authorized_keys` 等 ssh 保留名不得当密钥名。推荐密钥名用 `arena_*` / `*_arena` |
+| `config` / `server-config` | 只写 `# >>> arena-managed` … `# <<< arena-managed` 受管区块，区块外原样保留；写前用 `ssh -G` 核对合并后的有效值 |
+| `known_hosts` / `known_hosts.server` | 经 `roleconfig.MergeKnownHosts`：只增改带 `arena-managed` 标记的行（client: target/transit；server: transit）；别人对同一主机记录了另一把公钥 = 指纹变了 → 拒绝，`--force` 才替换 |
+| 权限 | `arena bootstrap` 只收紧 arena 自己的私钥（按 `ssh -G` 的 IdentityFile 认），不碰 `~/.ssh` 里别的文件 |
+
+`import-server` 另用独立文件 `server-config` / `known_hosts.server`，与 client 的完全隔离。
+细则与理由见 [docs/ssh-ownership.md](docs/ssh-ownership.md)。
 
 ### ④ 代码同步用 arena sync，不要用 ssh 写文件
 
@@ -206,4 +216,5 @@ git config core.hooksPath                       # 应输出 hooks；空输出 = 
 - `docs/architecture.md` — 单通道链路的完整设计、安全性质、从零重建步骤
 - `docs/file-sync-workflow.md` — arena sync 用法、rsync 参数依据、顺序陷阱、连接复用、远端 git 注意事项
 - `docs/secrets-handling.md` — secrets.json 模型、三道防线、已知的坑、泄漏处置流程
+- `docs/ssh-ownership.md` — **`~/.ssh` 写盘规则**（密钥不覆盖、ssh 配置受管区块、known_hosts 只增改自己的行、`--force` 语义）
 - `docs/release.md` — **版本发布流程**（推 tag 自动发版；发版时必改的三处默认版本号示例）
