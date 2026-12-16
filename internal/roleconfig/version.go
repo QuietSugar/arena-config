@@ -86,11 +86,13 @@ type versionProbe struct {
 //	0.2.1-dev   0.2.1-dev   ✅
 //	0.2.1       0.2.2       ❌
 //	0.2.1-dev   0.2.2-dev   ❌
+//	0.2.2       0.2.3-dev   ❌（发版后 master 是下一个版本的 -dev，不读上一版的 JSON）
 //
 // strict=true（--strict-version）要求完全一致：后缀也必须相同。
 //
 // 其余约定不变：
-//   - JSON 与程序同版本，是为了保证"这份 JSON 的结构程序认得"：格式只在发版时才会变；
+//   - JSON 与程序同版本，是为了保证"这份 JSON 的结构程序认得"：结构变更随「下一个版本」走
+//     （master 上是 x.y.z-dev，与已发布的上一版基础版本不同，互不放行）；
 //   - 缺字段 / 版本不符 / 还留着旧的 schema 字段，都**明确报错**，不猜、不自动改写 JSON。
 //
 // 它在 ParseServer / ParseClient 之前调用：版本不符的 JSON，结构上的报错没有意义。

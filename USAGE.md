@@ -87,11 +87,15 @@ arena server doctor            # 隧道健康 / 疑似假死（本地判断，�
   | `0.2.1-dev` | `0.2.1-dev` | ✅ 同上 |
   | `0.2.1` | `0.2.2` | ❌ `版本不匹配` |
   | `0.2.1-dev` | `0.2.2-dev` | ❌ `版本不匹配` |
+  | `0.2.2` | `0.2.3-dev` | ❌ `版本不匹配`（发版后 master 是「下一个版本」，不读上一版的 JSON） |
+  | `0.2.3` | `0.2.3-dev` | ✅ 提示一行"开发版" |
 
 - 加 `--strict-version`（`import-server` / `import-client`，默认关）则要求**完全一致**，连 `-dev` 也必须相同。
 - 缺失、基础版本不一致、或还留着旧的 `schema` 字段，都直接拒绝（`版本不匹配`），一个文件都不写；arena 不会自动改写 JSON。
-- 发布构建的版本没有后缀；本地 `go build` 出来的开发构建报 `<VERSION>-dev`（`arena version --json` 的 `release_build` 字段区分两者）。
-- 版本只在发版时变（[docs/release.md](docs/release.md)）。升级程序之前，先让 JSON 的提供者把
+- 发布构建的版本没有后缀；本地 `go build` 出来的开发构建带 `-dev`（master 上的 `VERSION` 就是「下一个版本-dev」，
+  如 `0.2.3-dev`；`arena version --json` 的 `release_build` 字段区分两者）。
+  所以**开发版不读已发布版本的 JSON**：想试 master 的构建，JSON 的 `arena_version` 要写下一个版本（`0.2.3` 或 `0.2.3-dev` 都行）。
+- JSON 里的版本只随发版变（[docs/release.md](docs/release.md)）。升级程序之前，先让 JSON 的提供者把
   `arena_version` 同步成新版本，否则新版装好了却导不进环境。
 - **从旧格式迁移**（只有 `"schema": "arena-client/1"` 的 JSON）：删掉 `schema` 那一行，
   加上 `"arena_version": "<arena version 的输出>"`。两个版本之间 JSON 结构有变化时，发版说明会写明。

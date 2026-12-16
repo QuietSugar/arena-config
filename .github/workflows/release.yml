@@ -19,11 +19,19 @@ jobs:
           go-version-file: go.mod
       # 版本号的唯一来源是仓库根的 VERSION：tag 与它不一致就不发版
       # （否则二进制里的版本、归档名、JSON 里的 arena_version 会三处对不上）。
+      # master 上的 VERSION 平时带 -dev（= 正在开发的下一个版本）：发版准备提交里要先去掉，带 -dev 的不发。
       - name: tag 必须等于 v + VERSION 文件
         run: |
-          want="v$(tr -d '[:space:]' < VERSION)"
+          ver="$(tr -d '[:space:]' < VERSION)"
+          want="v${ver}"
+          case "${ver}" in
+            *-dev*)
+              echo "::error::VERSION 文件是 ${ver}（开发中的版本），不能发版。先在发版准备提交里去掉 -dev 并推到 master，再打 tag（见 docs/release.md）。"
+              exit 1
+              ;;
+          esac
           if [ "${GITHUB_REF_NAME}" != "${want}" ]; then
-            echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION 文件（${want}）不一致。先把 VERSION 改成新版本并推到 master，再打 tag；已推送的 tag 不能复用，需要升版本号。"
+            echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION 文件（${want}）不一致。先把 VERSION 改成该版本（发版时去掉 -dev）并推到 master，再打 tag；已推送的 tag 不能复用，需要升版本号。"
             exit 1
           fi
       - uses: goreleaser/goreleaser-action@v6

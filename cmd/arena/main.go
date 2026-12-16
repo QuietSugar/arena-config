@@ -26,7 +26,8 @@ import (
 	arenaconfig "github.com/QuietSugar/arena-config"
 )
 
-// version 是程序版本：发布构建 = VERSION 文件的内容（如 "0.2.1"）；开发构建 = VERSION + "-dev"（见 buildVersion）。
+// version 是程序版本 = VERSION 文件的内容（master 上如 "0.2.3-dev"，发版提交上如 "0.2.3"）；
+// 非发布构建遇到不带后缀的 VERSION 才补 "-dev"（见 buildVersion）。
 // server.json / client.json 的 arena_version 与它按「基础版本」比较（去掉 - 后缀；--strict-version 才要求完全一致）。
 var version = buildVersion(arenaconfig.Version(), releaseBuild == "true")
 

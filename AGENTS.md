@@ -128,8 +128,9 @@ arena check                                            # 确认连通
   先把它与程序版本（`arena version` 的输出）比对，比的是**基础版本**——去掉第一个 `-` 起的后缀
   （`-dev` = 正在开发的同名版本）：`0.2.1-dev` 与 `0.2.1` 互通（提示一行"开发版"），`0.2.1` 与 `0.2.2`、`0.2.1-dev` 与 `0.2.2-dev` 不通；
   `--strict-version`（默认关）要求完全一致。缺失 / 基础版本不一致 / 还留着旧的 `schema` 一律拒绝（"版本不匹配"）。
-  版本号的唯一来源是仓库根的 **`VERSION`** 文件（编译时嵌入）——**只在打 tag 时改**，平时的提交一律不碰；
-  非发布构建自动报 `<VERSION>-dev`，发布构建没有后缀。发版顺序与 JSON 同步见 [docs/release.md](docs/release.md)。
+  版本号的唯一来源是仓库根的 **`VERSION`** 文件（编译时嵌入）：master 上永远是**下一个版本的 `-dev`**
+  （如已发布 `0.2.2` 之后是 `0.2.3-dev`）；发版时去掉 `-dev` → 打 tag → 立刻升到再下一个 `-dev`，平时的提交一律不碰；
+  带 `-dev` 的 `VERSION` 发不出去（`release.yml` 拒绝）。发布构建没有后缀；发版顺序与 JSON 同步见 [docs/release.md](docs/release.md)。
 - **两份配置都放私有仓** `…/data/config/arena/{server,client}.json`；公开仓只放模板。
 - `arena sync` 省略远端路径时落 `/tmp/arena`（故意选 /tmp，防止 `--delete` 误伤真实目录）。
 - `arena env` 只输出非机密概况（别名/默认路径/有无 GitHub）。

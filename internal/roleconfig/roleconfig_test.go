@@ -443,6 +443,10 @@ func TestCheckVersionDevSuffixRules(t *testing.T) {
 		{"0.2.1-dev", "0.2.1-dev", false, "开发版", nil},
 		{"0.2.1", "0.2.2", false, "", []string{"版本不匹配", "JSON 比程序旧"}},
 		{"0.2.1-dev", "0.2.2-dev", false, "", []string{"版本不匹配", "JSON 比程序旧", `"0.2.1-dev"`, `"0.2.2-dev"`}},
+		// ---- 发版后 master 是「下一个版本-dev」：不读上一版的 JSON，也不让下一版的 JSON 进已发布的程序 ----
+		{"0.2.2", "0.2.3-dev", false, "", []string{"版本不匹配", "JSON 比程序旧"}},
+		{"0.2.3-dev", "0.2.2", false, "", []string{"版本不匹配", "JSON 比程序新"}},
+		{"0.2.3", "0.2.3-dev", false, "开发版", nil},
 		// ---- 没有后缀：不应有任何提示 ----
 		{"0.2.1", "0.2.1", false, "", nil},
 		{"v0.2.1", "0.2.1", false, "", nil},

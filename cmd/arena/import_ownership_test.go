@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -601,30 +602,136 @@ func TestImportDevSuffixAndStrictVersion(t *testing.T) {
 	}
 }
 
-// VERSION 是版本号的唯一来源：仓库里写给人照抄的 ARENA_VERSION=vX.Y.Z 示例必须与它一致。
-// （这是发版清单"改三处示例"的机器兜底；CLIENT.md 曾因为清单没列它而停在旧版本。）
+// 文档/脚本里写死的 ARENA_VERSION=vX.Y.Z 示例要和 VERSION 相容（规则见 checkVersionExamples）。
 func TestVersionExamplesMatchVersionFile(t *testing.T) {
 	raw, err := os.ReadFile("../../VERSION")
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "ARENA_VERSION=v" + strings.TrimSpace(string(raw))
-	re := regexp.MustCompile(`ARENA_VERSION=v[0-9][0-9A-Za-z.\-]*`)
+	re := regexp.MustCompile(`ARENA_VERSION=v([0-9][0-9A-Za-z.\-]*)`)
 	files := []string{"scripts/install-arena.sh", "USAGE.md", "CLIENT.md", "SERVER.md", "README.md"}
-	found := 0
+	var examples []versionExample
 	for _, f := range files {
 		b, err := os.ReadFile("../../" + f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range re.FindAllString(string(b), -1) {
-			found++
-			if m != want {
-				t.Errorf("%s 里的示例 %s 与 VERSION 不一致（应为 %s）：发版时要和 VERSION 一起改", f, m, want)
-			}
+		for _, m := range re.FindAllStringSubmatch(string(b), -1) {
+			examples = append(examples, versionExample{f, m[1]})
 		}
 	}
-	if found == 0 {
-		t.Error("一个示例都没找到：这个测试失效了（文件改名或示例写法变了？）")
+	if err := checkVersionExamples(strings.TrimSpace(string(raw)), examples); err != nil {
+		t.Error(err)
+	}
+}
+
+// versionExample 是在某个文件里找到的一个 ARENA_VERSION=vX.Y.Z 示例（ver 不带 v 前缀）。
+type versionExample struct{ file, ver string }
+
+// versionTriple 把 "x.y.z" 拆成三个整数；带后缀、不是三段数字则 ok=false。
+func versionTriple(s string) (t [3]int, ok bool) {
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return t, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return t, false
+		}
+		t[i] = n
+	}
+	return t, true
+}
+
+// versionLess 按数值比较（0.9.5 < 0.10.0），不是按字符串。
+func versionLess(a, b [3]int) bool {
+	for i := range a {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// checkVersionExamples 检查文档/脚本里写死的 ARENA_VERSION=vX.Y.Z 示例。
+//
+// 示例的用途：自动解析 latest 失败的网络里，用户照抄示例也能装上**已发布**的版本——
+// 所以它们指向"最近一次发布"，而不是 VERSION 本身（master 上的 VERSION 是下一个版本的 -dev）：
+//   - 发版提交上 VERSION 不带后缀（0.2.3）：示例必须 == 0.2.3，漏改就红，挡住打 tag；
+//   - 开发期 VERSION 带后缀（0.2.3-dev）：示例必须彼此一致、是不带后缀的 x.y.z，
+//     且**严格小于**基础版本——等于或超前就是指向一个还没发布的 tag，照抄会装不上。
+func checkVersionExamples(version string, examples []versionExample) error {
+	if len(examples) == 0 {
+		return fmt.Errorf("一个示例都没找到：这个测试失效了（文件改名或示例写法变了？）")
+	}
+	base := version
+	if i := strings.IndexAny(version, "-+"); i >= 0 {
+		base = version[:i]
+	}
+	if base == version { // 发版提交：VERSION 不带后缀
+		for _, e := range examples {
+			if e.ver != version {
+				return fmt.Errorf("%s 里的示例 v%s 与 VERSION（%s）不一致：发版时要和 VERSION 一起改", e.file, e.ver, version)
+			}
+		}
+		return nil
+	}
+	baseT, ok := versionTriple(base)
+	if !ok {
+		return fmt.Errorf("VERSION %q 的基础版本不是 x.y.z", version)
+	}
+	for _, e := range examples {
+		if e.ver != examples[0].ver {
+			return fmt.Errorf("示例彼此不一致：%s 里是 v%s，%s 里是 v%s（它们应指向同一个已发布版本）",
+				examples[0].file, examples[0].ver, e.file, e.ver)
+		}
+		et, ok := versionTriple(e.ver)
+		if !ok {
+			return fmt.Errorf("%s 里的示例 v%s 应是不带后缀的 x.y.z（指向已发布的 tag）", e.file, e.ver)
+		}
+		if !versionLess(et, baseT) {
+			return fmt.Errorf("%s 里的示例 v%s 不低于开发中的 %s：那个 tag 还没发布，照抄会装不上（示例应指向最近一次发布）",
+				e.file, e.ver, version)
+		}
+	}
+	return nil
+}
+
+func TestCheckVersionExamples(t *testing.T) {
+	ex := func(vers ...string) []versionExample {
+		out := make([]versionExample, len(vers))
+		for i, v := range vers {
+			out[i] = versionExample{fmt.Sprintf("f%d.md", i), v}
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name, version string
+		examples      []versionExample
+		wantErr       string // 空 = 应通过
+	}{
+		{"发版提交：示例都等于 VERSION", "0.2.3", ex("0.2.3", "0.2.3"), ""},
+		{"发版提交：漏改了一处示例", "0.2.3", ex("0.2.3", "0.2.2"), "发版时要和 VERSION 一起改"},
+		{"开发期：示例指向最近一次发布", "0.2.3-dev", ex("0.2.2", "0.2.2", "0.2.2"), ""},
+		{"开发期：示例彼此不一致", "0.2.3-dev", ex("0.2.2", "0.2.1"), "彼此不一致"},
+		{"开发期：示例等于开发中的版本（tag 还没发布）", "0.2.3-dev", ex("0.2.3"), "还没发布"},
+		{"开发期：示例超前", "0.2.3-dev", ex("0.2.4"), "还没发布"},
+		{"开发期：示例带后缀", "0.2.3-dev", ex("0.2.3-dev"), "不带后缀"},
+		{"开发期：按数值比较而不是按字符串（0.9.5 < 0.10.0）", "0.10.0-dev", ex("0.9.5"), ""},
+		{"开发期：跨 minor", "0.3.0-dev", ex("0.2.9"), ""},
+		{"发布候选的后缀同样按开发期规则", "0.2.3-rc1", ex("0.2.2"), ""},
+		{"没找到示例", "0.2.3-dev", nil, "一个示例都没找到"},
+		{"VERSION 的基础版本坏了", "x-dev", ex("0.2.2"), "不是 x.y.z"},
+	} {
+		err := checkVersionExamples(tc.version, tc.examples)
+		switch {
+		case tc.wantErr == "" && err != nil:
+			t.Errorf("%s：不该报错，却得到 %v", tc.name, err)
+		case tc.wantErr != "" && err == nil:
+			t.Errorf("%s：应报错（含 %q），却通过了", tc.name, tc.wantErr)
+		case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
+			t.Errorf("%s：错误信息应含 %q，实际：%v", tc.name, tc.wantErr, err)
+		}
 	}
 }
