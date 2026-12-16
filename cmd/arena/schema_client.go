@@ -4,7 +4,7 @@ package main
 const clientSchemaDoc = `client.json 结构（顶层只有一个版本字段 arena_version，没有 schema）
 
 {
-  "arena_version": "<arena version 输出的基础版本（去掉 -dev 后缀）>",
+  "arena_version": "<x.y.z 或 x.y：主.次版本与 arena version 的输出一致>",
   "ssh_keys": [
     { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
     { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
@@ -22,11 +22,10 @@ const clientSchemaDoc = `client.json 结构（顶层只有一个版本字段 are
 }
 
 规则：
-  * arena_version 与本程序版本（arena version 的输出，不含 "arena " 前缀）按「基础版本」比较——去掉 - 之后的后缀：
-      JSON 0.2.1-dev / 程序 0.2.1 ✅（导入时提示"开发版"）    JSON 0.2.1 / 程序 0.2.2 ❌    JSON 0.2.1-dev / 程序 0.2.2-dev ❌
-    加 --strict-version 则要求完全一致（后缀也必须相同）
-    缺失 / 基础版本不一致 / 还留着旧的 schema 字段，导入一律拒绝（"版本不匹配"），且不写任何文件；arena 不会自动改写 JSON
-  * 版本只在发版时变；升级程序之前，先让 JSON 的提供者把 arena_version 同步成新版本（见 docs/release.md）
+  * arena_version 与本程序版本（arena version 的输出，不含 "arena " 前缀）只比「主.次版本」x.y——补丁号和 -dev 之类的后缀不参与：
+      JSON 0.2.2 / 程序 0.2.3-dev ✅    JSON 0.2.2 / 程序 0.2.9 ✅    JSON 0.2 / 程序 0.2.9 ✅    JSON 0.2.2 / 程序 0.3.0 ❌
+    缺失 / x.y 不一致 / 还留着旧的 schema 字段，导入一律拒绝（"版本不匹配"），且不写任何文件；arena 不会自动改写 JSON
+  * 只修 bug（补丁号变了）JSON 不用动；x.y 变了（不兼容的结构 / 行为变化）才要把 arena_version 同步成新的 x.y（见 docs/release.md）
   * target.hostname 必须是 127.0.0.1 / localhost —— 真实目标机是 server 端的秘密
   * target.port 必须等于 server.json 的 forward.remote_port（由 server 决定）
   * host_keys 只接受 alias = target / transit
@@ -44,7 +43,7 @@ const clientSchemaDoc = `client.json 结构（顶层只有一个版本字段 are
 const serverSchemaDoc = `server.json 结构（顶层只有一个版本字段 arena_version，没有 schema）
 
 {
-  "arena_version": "<arena version 输出的基础版本（去掉 -dev 后缀）>",
+  "arena_version": "<x.y.z 或 x.y：主.次版本与 arena version 的输出一致>",
   "ssh_keys": [
     { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
     { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
@@ -57,11 +56,10 @@ const serverSchemaDoc = `server.json 结构（顶层只有一个版本字段 are
 }
 
 规则：
-  * arena_version 与本程序版本（arena version 的输出，不含 "arena " 前缀）按「基础版本」比较——去掉 - 之后的后缀：
-      JSON 0.2.1-dev / 程序 0.2.1 ✅（导入时提示"开发版"）    JSON 0.2.1 / 程序 0.2.2 ❌    JSON 0.2.1-dev / 程序 0.2.2-dev ❌
-    加 --strict-version 则要求完全一致（后缀也必须相同）
-    缺失 / 基础版本不一致 / 还留着旧的 schema 字段，导入一律拒绝（"版本不匹配"），且不写任何文件；arena 不会自动改写 JSON
-  * 版本只在发版时变；升级程序之前，先让 JSON 的提供者把 arena_version 同步成新版本（见 docs/release.md）
+  * arena_version 与本程序版本（arena version 的输出，不含 "arena " 前缀）只比「主.次版本」x.y——补丁号和 -dev 之类的后缀不参与：
+      JSON 0.2.2 / 程序 0.2.3-dev ✅    JSON 0.2.2 / 程序 0.2.9 ✅    JSON 0.2 / 程序 0.2.9 ✅    JSON 0.2.2 / 程序 0.3.0 ❌
+    缺失 / x.y 不一致 / 还留着旧的 schema 字段，导入一律拒绝（"版本不匹配"），且不写任何文件；arena 不会自动改写 JSON
+  * 只修 bug（补丁号变了）JSON 不用动；x.y 变了（不兼容的结构 / 行为变化）才要把 arena_version 同步成新的 x.y（见 docs/release.md）
   * forward.remote_port 是权威值，client.json 的 target.port 必须与之一致
   * forward.local_target 是真实目标（client 永远看不到）
   * 中转机排查只允许 agent 交互式只读（ssh transit），程序不得在中转机上执行命令

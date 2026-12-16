@@ -44,8 +44,8 @@ arena server tunnel start
 arena server tunnel status     # 期望 running (127.0.0.1:<port> -> <local_target>)
 ```
 
-> **JSON 与程序同版本**：`server.json` 里的 `"arena_version"` 与 `arena version` 的输出按基础版本比较
-> （`0.2.1-dev` 与 `0.2.1` 互通，`0.2.1` 与 `0.2.2` 不通；加 `--strict-version` 则要求完全一致），
+> **JSON 与程序版本匹配**：`server.json` 里的 `"arena_version"` 与 `arena version` 的输出只比主.次版本（`x.y`）：
+> `0.2.2` 与 `0.2.3-dev`、`0.2.9` 互通，`0.2.x` 与 `0.3.x` 不通（补丁号和 `-dev` 后缀不参与；没有"完全一致"开关），
 > 不匹配导入会直接拒绝（"版本不匹配"）。
 
 启动时会提示 `client.json 的 target.port 必须等于 <port>` —— 这是**唯一需要和 client 对齐的值**。

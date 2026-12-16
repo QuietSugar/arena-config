@@ -32,7 +32,7 @@ const DefaultRemoteRoot = "/tmp/arena"
 
 // ServerSecrets 是 server.json 的根结构：跑隧道的机器需要的一切。
 type ServerSecrets struct {
-	// ArenaVersion 是程序版本（如 "0.2.1"），必须与导入它的 arena 一致（见 CheckVersion）。
+	// ArenaVersion 是程序版本（如 "0.2.1"），主.次版本（x.y）必须与导入它的 arena 一致（见 CheckVersion）。
 	// JSON 里只保留这一个版本字段，没有 schema。
 	ArenaVersion string       `json:"arena_version"`
 	SSHKeys      []SSHKey     `json:"ssh_keys"`
@@ -120,7 +120,7 @@ func (s *ServerSecrets) TunnelLine() string {
 // ClientSecrets 是 client.json 的根结构：沙箱经中转机跳到目标机所需的一切。
 // 刻意**不包含**真实目标地址、转发目标与 server 端凭据。
 type ClientSecrets struct {
-	// ArenaVersion 是程序版本（如 "0.2.1"），必须与导入它的 arena 一致（见 CheckVersion）。
+	// ArenaVersion 是程序版本（如 "0.2.1"），主.次版本（x.y）必须与导入它的 arena 一致（见 CheckVersion）。
 	ArenaVersion string      `json:"arena_version"`
 	SSHKeys      []SSHKey    `json:"ssh_keys"`
 	Transit      TransitHost `json:"transit"`

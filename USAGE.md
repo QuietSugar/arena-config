@@ -71,32 +71,34 @@ arena server doctor            # 隧道健康 / 疑似假死（本地判断，�
 
 ### JSON 里的版本字段 `arena_version`
 
-`server.json` / `client.json` 顶层只保留**一个**版本字段（没有 `schema`；`x.y.z` 是 `arena version` 输出的基础版本）：
+`server.json` / `client.json` 顶层只保留**一个**版本字段（没有 `schema`）：
 
 ```json
-{ "arena_version": "x.y.z", ... }
+{ "arena_version": "0.2.3", ... }
 ```
 
-- 导入时**先比对**它与程序版本（`arena version` 的输出，不含 `arena ` 前缀）。比的是**基础版本**——
-  去掉第一个 `-` 起的后缀（`-dev` 表示"正在开发的同名版本"）：
+- 导入时**先比对**它与程序版本（`arena version` 的输出，不含 `arena ` 前缀）。**只比 `MAJOR.MINOR`（前两段 `x.y`）**，
+  补丁号（第三段）和 `-dev` 之类的后缀都不参与比较：
 
   | JSON 的 `arena_version` | 程序版本 | 结果 |
   |---|---|---|
-  | `0.2.1-dev` | `0.2.1` | ✅ 提示一行"开发版" |
-  | `0.2.1` | `0.2.1-dev` | ✅ 同上 |
-  | `0.2.1-dev` | `0.2.1-dev` | ✅ 同上 |
-  | `0.2.1` | `0.2.2` | ❌ `版本不匹配` |
-  | `0.2.1-dev` | `0.2.2-dev` | ❌ `版本不匹配` |
-  | `0.2.2` | `0.2.3-dev` | ❌ `版本不匹配`（发版后 master 是「下一个版本」，不读上一版的 JSON） |
-  | `0.2.3` | `0.2.3-dev` | ✅ 提示一行"开发版" |
+  | `0.2.2` | `0.2.3-dev` | ✅ |
+  | `0.2.2` | `0.2.9` | ✅ |
+  | `0.2` | `0.2.9` | ✅（JSON 里只写 `x.y` 也行） |
+  | `0.2.2` | `0.3.0` | ❌ `版本不匹配`（JSON 比程序旧） |
+  | `0.3.0` | `0.2.9` | ❌ `版本不匹配`（JSON 比程序新） |
+  | `0.2.9` | `0.3.1-dev` | ❌ `版本不匹配`（`-dev` 不参与匹配，救不了） |
 
-- 加 `--strict-version`（`import-server` / `import-client`，默认关）则要求**完全一致**，连 `-dev` 也必须相同。
-- 缺失、基础版本不一致、或还留着旧的 `schema` 字段，都直接拒绝（`版本不匹配`），一个文件都不写；arena 不会自动改写 JSON。
-- 发布构建的版本没有后缀；本地 `go build` 出来的开发构建带 `-dev`（master 上的 `VERSION` 就是「下一个版本-dev」，
-  如 `0.2.3-dev`；`arena version --json` 的 `release_build` 字段区分两者）。
-  所以**开发版不读已发布版本的 JSON**：想试 master 的构建，JSON 的 `arena_version` 要写下一个版本（`0.2.3` 或 `0.2.3-dev` 都行）。
-- JSON 里的版本只随发版变（[docs/release.md](docs/release.md)）。升级程序之前，先让 JSON 的提供者把
-  `arena_version` 同步成新版本，否则新版装好了却导不进环境。
+- 缺失、`x.y` 不一致、或还留着旧的 `schema` 字段，都直接拒绝（`版本不匹配`），一个文件都不写；arena 不会自动改写 JSON。
+  没有"要求完全一致"的开关（`--strict-version` 已移除）。
+- **什么时候要改 JSON**（版本号 `x.y.z`）：
+  - 补丁号 `z`：修 bug / 小改，不破坏兼容 → 只升这里，**JSON 不用动**；
+  - 次版本 `y`：JSON 结构或行为有**不兼容**的变化 → 升这里，**JSON 的 `arena_version` 要同步到新的 `x.y`**；
+  - 主版本 `x`：0.x 阶段暂不涉及。
+- `-dev` 只是展示标记（"开发中、没发布"）：`arena version` 原样输出（如 `0.2.3-dev`），
+  `arena version --json` 的 `release_build` 字段区分发布构建与本地构建；它不参与版本匹配。
+- 跨 `x.y` 升级程序（如 0.2.x → 0.3.x）之前，先让 JSON 的提供者把 `arena_version` 同步成新的 `x.y`，
+  否则新版装好了却导不进环境（流程见 [docs/release.md](docs/release.md)）。
 - **从旧格式迁移**（只有 `"schema": "arena-client/1"` 的 JSON）：删掉 `schema` 那一行，
   加上 `"arena_version": "<arena version 的输出>"`。两个版本之间 JSON 结构有变化时，发版说明会写明。
 - 看自己程序的版本：`arena version`（或 `arena --version`）。

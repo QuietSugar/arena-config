@@ -10,7 +10,6 @@
 //	arena import-server --from-json FILE
 //	arena import-server --check                # 导入后自检（跑一次隧道连通性）
 //	arena import-server --force                # 允许覆盖 ~/.ssh 里已有的同名不同内容文件（先备份）
-//	arena import-server --strict-version       # arena_version 要求与程序版本完全一致（默认只比基础版本）
 //	arena import-server --print-schema
 //
 // 写 ~/.ssh 的规则（issue #24，详见 sshown.go）：只维护 arena 自己的那一份 ——
@@ -31,7 +30,7 @@ import (
 
 func runImportServer(args []string) int {
 	var fromJSON string
-	var fromStdin, doCheck, force, strictVersion bool
+	var fromStdin, doCheck, force bool
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--from-json":
@@ -47,15 +46,13 @@ func runImportServer(args []string) int {
 			doCheck = true
 		case "--force", "--overwrite": // #24 里两个名字都出现过，等价
 			force = true
-		case "--strict-version":
-			strictVersion = true
 		case "--print-schema":
 			fmt.Println(serverSchemaDoc)
 			return 0
 		case "-h", "--help":
-			fmt.Println("用法：arena import-server [--from-json FILE | --from-stdin] [--check] [--force] [--strict-version]")
+			fmt.Println("用法：arena import-server [--from-json FILE | --from-stdin] [--check] [--force]")
 			fmt.Println("  --force  ~/.ssh 里已有同名但内容不同的文件时允许覆盖（旧文件先备份；别名 --overwrite）；默认整体拒绝、不写任何文件。")
-			fmt.Println("  --strict-version  要求 JSON 的 arena_version 与程序版本完全一致（默认只比基础版本：0.2.1-dev 与 0.2.1 互通）。")
+			fmt.Println("  JSON 的 arena_version 只比主.次版本（x.y）：补丁号与 -dev 后缀不参与；x.y 不一致则整个导入拒绝。")
 			fmt.Println("退出码：0 成功 / 1 失败 / 2 用法错误。")
 			return 0
 		default:
@@ -69,15 +66,11 @@ func runImportServer(args []string) int {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
 	}
-	// 第一道门：JSON 的 arena_version 与程序版本按基础版本比较（--strict-version 则要求完全一致）；
+	// 第一道门：JSON 的 arena_version 与程序版本只比主.次版本 x.y（补丁号与 -dev 后缀不参与）；
 	// 版本不符的 JSON，结构上的报错没有意义，所以在解析之前就拒绝。
-	note, err := roleconfig.CheckVersion(data, version, strictVersion)
-	if err != nil {
+	if err := roleconfig.CheckVersion(data, version); err != nil {
 		fmt.Fprintf(os.Stderr, "[FAIL] %v\n", err)
 		return 1
-	}
-	if note != "" {
-		mark(cWarn, "提示", note)
 	}
 	s, err := roleconfig.ParseServer(data)
 	if err != nil {

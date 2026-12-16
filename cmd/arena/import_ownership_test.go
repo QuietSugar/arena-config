@@ -530,6 +530,9 @@ func TestBuildVersion(t *testing.T) {
 		{"0.2.2-rc1", true, "0.2.2-rc1"},
 		{"0.2.2-rc1", false, "0.2.2-rc1"},
 		{"0.2.2+b5", false, "0.2.2+b5"},
+		// master 上的 VERSION 本来就带 -dev：发布构建与本地构建都原样输出（-dev 只是展示标记，不参与版本匹配）
+		{"0.2.3-dev", true, "0.2.3-dev"},
+		{"0.2.3-dev", false, "0.2.3-dev"},
 	} {
 		if got := buildVersion(tc.file, tc.release); got != tc.want {
 			t.Errorf("buildVersion(%q, release=%v) = %q，期望 %q", tc.file, tc.release, got, tc.want)
@@ -537,14 +540,15 @@ func TestBuildVersion(t *testing.T) {
 	}
 }
 
-// issue #24 定稿：-dev 后缀不挡导入（按基础版本比，并提示"开发版"）；
-// --strict-version 才要求完全一致；基础版本不同，带不带 -dev 都拒绝。
-func TestImportDevSuffixAndStrictVersion(t *testing.T) {
+// issue #24 定稿「只比 MAJOR.MINOR」：补丁号和 -dev 等后缀不参与匹配，x.y 不同才拒绝（带不带 -dev 都一样）；
+// 导入也不再有任何"开发版"之类的版本提示。--strict-version 已移除：它不再是合法参数。
+func TestImportComparesOnlyMajorMinor(t *testing.T) {
 	needSSH(t)
-	base := strings.SplitN(version, "-", 2)[0] // 测试二进制是 <VERSION>-dev
-	if base == version {
-		t.Fatalf("测试二进制应是开发构建（带后缀），实际 version = %q", version)
+	major, minor, ok := roleconfig.MajorMinor(version)
+	if !ok {
+		t.Fatalf("程序版本 %q 无法解析出 x.y", version)
 	}
+	xy := fmt.Sprintf("%d.%d", major, minor)
 	for _, role := range []string{"client", "server"} {
 		for _, tc := range []struct {
 			name    string
@@ -554,11 +558,12 @@ func TestImportDevSuffixAndStrictVersion(t *testing.T) {
 			want    []string // 输出必须包含
 			notWant []string // 输出不应包含
 		}{
-			{"JSON 与程序同为开发版", version, nil, 0, []string{"开发版"}, nil},
-			{"JSON 无后缀、程序带 -dev：互通并提示", base, nil, 0, []string{"开发版", "基础版本 " + base}, nil},
-			{"--strict-version：后缀不同被挡下", base, []string{"--strict-version"}, 1, []string{"版本不匹配", "--strict-version", "后缀也必须相同"}, []string{"写盘计划"}},
-			{"--strict-version：完全一致通过", version, []string{"--strict-version"}, 0, []string{"开发版"}, []string{"版本不匹配"}},
-			{"基础版本不同：都带 -dev 也拒绝", "9.9.9-dev", nil, 1, []string{"版本不匹配", "9.9.9-dev", version}, []string{"写盘计划", "已加 --strict-version"}},
+			{"JSON 与程序完全相同", version, nil, 0, nil, []string{"版本不匹配", "开发版"}},
+			{"补丁号不同：互通", xy + ".99", nil, 0, nil, []string{"版本不匹配", "开发版"}},
+			{"带后缀：互通", xy + ".7-rc1", nil, 0, nil, []string{"版本不匹配", "开发版"}},
+			{"JSON 只写 x.y：互通", xy, nil, 0, nil, []string{"版本不匹配", "开发版"}},
+			{"x.y 不同：拒绝，-dev 也救不了", fmt.Sprintf("%d.%d.0-dev", major, minor+1), nil, 1, []string{"版本不匹配", "JSON 比程序新", version}, []string{"写盘计划"}},
+			{"--strict-version 已移除", version, []string{"--strict-version"}, 2, []string{"未知参数", "--strict-version"}, []string{"写盘计划"}},
 		} {
 			t.Run(role+"/"+tc.name, func(t *testing.T) {
 				home := isolatedHome(t)

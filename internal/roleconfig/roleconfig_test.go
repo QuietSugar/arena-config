@@ -399,7 +399,8 @@ func TestCheckVersion(t *testing.T) {
 		"JSON 带 v 前缀也认":      {`{"arena_version": "v0.2.1"}`, "0.2.1", nil},
 		"程序带 v 前缀也认":         {ok, "v0.2.1", nil},
 		"JSON 比程序新":          {`{"arena_version": "0.3.0"}`, "0.2.1", []string{"版本不匹配", `"0.3.0"`, `"0.2.1"`, "JSON 比程序新", "ARENA_VERSION=v0.3.0"}},
-		"JSON 比程序旧":          {`{"arena_version": "0.2.0"}`, "0.2.1", []string{"版本不匹配", "JSON 比程序旧", "同步成"}},
+		"JSON 比程序旧":          {`{"arena_version": "0.1.9"}`, "0.2.1", []string{"版本不匹配", "JSON 比程序旧", "同步成"}},
+		"补丁号不同也通过":           {`{"arena_version": "0.2.0"}`, "0.2.1", nil},
 		"版本串无法比较大小":          {`{"arena_version": "nightly"}`, "0.2.1", []string{"版本不匹配", `"nightly"`}},
 		"完全没有版本字段":           {`{"ssh_keys": []}`, "0.2.1", []string{`缺少 "arena_version"`, `"arena_version": "0.2.1"`}},
 		"版本为空串":              {`{"arena_version": ""}`, "0.2.1", []string{`缺少 "arena_version"`}},
@@ -409,7 +410,7 @@ func TestCheckVersion(t *testing.T) {
 		"JSON 语法错":           {`{"arena_version": `, "0.2.1", []string{"JSON 解析失败"}},
 		"arena_version 类型不对": {`{"arena_version": 2}`, "0.2.1", []string{"JSON 解析失败"}},
 	} {
-		_, err := CheckVersion([]byte(tc.json), tc.prog, false)
+		err := CheckVersion([]byte(tc.json), tc.prog)
 		if len(tc.wantErr) == 0 {
 			if err != nil {
 				t.Errorf("%s：应通过，实际 %v", name, err)
@@ -428,62 +429,55 @@ func TestCheckVersion(t *testing.T) {
 	}
 }
 
-// issue #24「版本比较规则（定稿）」：允许 -dev 差异，按基础版本比较。
-// 前五行与 issue 里的示例表逐行对应，不要随手改。
-func TestCheckVersionDevSuffixRules(t *testing.T) {
+// issue #24「版本比较最终方案：只比 MAJOR.MINOR」：补丁号与 -dev 等后缀都不参与比较。
+// 前四行与 issue 里的示例逐行对应，不要随手改。
+func TestCheckVersionMajorMinor(t *testing.T) {
 	for _, tc := range []struct {
 		jsonVer, prog string
-		strict        bool
-		wantNote      string   // 通过时 note 必须包含的片段；空 = 不应有任何提示
 		wantErr       []string // 非空 = 应拒绝，且错误信息包含这些片段
 	}{
-		// ---- issue 示例表（默认模式）----
-		{"0.2.1-dev", "0.2.1", false, "开发版", nil},
-		{"0.2.1", "0.2.1-dev", false, "开发版", nil},
-		{"0.2.1-dev", "0.2.1-dev", false, "开发版", nil},
-		{"0.2.1", "0.2.2", false, "", []string{"版本不匹配", "JSON 比程序旧"}},
-		{"0.2.1-dev", "0.2.2-dev", false, "", []string{"版本不匹配", "JSON 比程序旧", `"0.2.1-dev"`, `"0.2.2-dev"`}},
-		// ---- 发版后 master 是「下一个版本-dev」：不读上一版的 JSON，也不让下一版的 JSON 进已发布的程序 ----
-		{"0.2.2", "0.2.3-dev", false, "", []string{"版本不匹配", "JSON 比程序旧"}},
-		{"0.2.3-dev", "0.2.2", false, "", []string{"版本不匹配", "JSON 比程序新"}},
-		{"0.2.3", "0.2.3-dev", false, "开发版", nil},
-		// ---- 没有后缀：不应有任何提示 ----
-		{"0.2.1", "0.2.1", false, "", nil},
-		{"v0.2.1", "0.2.1", false, "", nil},
-		// ---- --strict-version：完全一致才行 ----
-		{"0.2.1", "0.2.1", true, "", nil},
-		{"v0.2.1", "0.2.1", true, "", nil},
-		{"0.2.1-dev", "0.2.1-dev", true, "开发版", nil},
-		{"0.2.1-dev", "0.2.1", true, "", []string{"版本不匹配", "--strict-version", "后缀也必须相同"}},
-		{"0.2.1", "0.2.1-dev", true, "", []string{"版本不匹配", "--strict-version", "后缀也必须相同"}},
-		{"0.2.1", "0.2.2", true, "", []string{"版本不匹配", "JSON 比程序旧"}},
-		// ---- 其它后缀同样只比基础版本；提示不把 -rc1 叫成"开发版" ----
-		{"0.2.1-rc1", "0.2.1", false, "带后缀的版本", nil},
-		{"0.2.1+build5", "0.2.1", false, "带后缀的版本", nil},
-		{"0.2.1", "0.2.1-rc1", false, "带后缀的版本", nil},
-		// ---- 比的是数字而不是字符串；JSON 更新时点明方向 ----
-		{"0.10.0-dev", "0.9.0", false, "", []string{"JSON 比程序新", "ARENA_VERSION=v0.10.0"}},
-		// ---- 基础版本无法解析：不猜 ----
-		{"nightly-dev", "0.2.1-dev", false, "", []string{"版本不匹配", `"nightly-dev"`}},
+		// ---- issue 示例：0.2.2 与 0.2.3-dev、0.2.9 都兼容；0.2.x 与 0.3.x 不兼容 ----
+		{"0.2.2", "0.2.3-dev", nil},
+		{"0.2.2", "0.2.9", nil},
+		{"0.2.3-dev", "0.2.2", nil},
+		{"0.2.9", "0.3.0", []string{"版本不匹配", "JSON 比程序旧"}},
+		// ---- 补丁号随便；后缀不参与 ----
+		{"0.2.0", "0.2.99", nil},
+		{"0.2.1-rc1", "0.2.1", nil},
+		{"0.2.1+build5", "0.2.1-dev", nil},
+		{"v0.2.1", "0.2.1", nil},
+		{"0.2.9-dev", "0.2.9-dev", nil},
+		// ---- JSON 里只写 x.y 也行 ----
+		{"0.2", "0.2.9", nil},
+		{"v0.2", "0.2.3-dev", nil},
+		{"0.3", "0.2.9", []string{"版本不匹配", "JSON 比程序新", "换成与 JSON 同 x.y 的程序（见发版页面）"}},
+		// ---- -dev 救不了 x.y 不同 ----
+		{"0.2.9", "0.3.1-dev", []string{"版本不匹配", "JSON 比程序旧", `"0.2.9"`, `"0.3.1-dev"`}},
+		{"0.3.0-dev", "0.2.3-dev", []string{"版本不匹配", "JSON 比程序新", "ARENA_VERSION=v0.3.0"}},
+		// ---- 主版本也要比 ----
+		{"1.2.0", "0.2.0", []string{"版本不匹配", "JSON 比程序新"}},
+		{"0.2.0", "1.2.0", []string{"版本不匹配", "JSON 比程序旧"}},
+		// ---- 比的是数字而不是字符串 ----
+		{"0.10.0", "0.9.0", []string{"JSON 比程序新", "ARENA_VERSION=v0.10.0"}},
+		{"0.9.9", "0.10.0", []string{"JSON 比程序旧"}},
+		// ---- 无法解析：不猜（连 x.y = 0.0 的程序也不放行）----
+		{"nightly", "0.2.3-dev", []string{"版本不匹配", `"nightly"`}},
+		{"nightly", "0.0.9", []string{"版本不匹配", `"nightly"`}},
+		{"0.2.x", "0.2.3-dev", []string{"版本不匹配", `"0.2.x"`}},
+		{"0.2.", "0.2.3-dev", []string{"版本不匹配"}},
+		{"0", "0.0.1", []string{"版本不匹配"}},
 	} {
-		name := fmt.Sprintf("JSON %s / 程序 %s / strict=%v", tc.jsonVer, tc.prog, tc.strict)
+		name := fmt.Sprintf("JSON %s / 程序 %s", tc.jsonVer, tc.prog)
 		data := fmt.Sprintf(`{"arena_version": %q}`, tc.jsonVer)
-		note, err := CheckVersion([]byte(data), tc.prog, tc.strict)
+		err := CheckVersion([]byte(data), tc.prog)
 		if len(tc.wantErr) == 0 {
 			if err != nil {
 				t.Errorf("%s：应通过，实际 %v", name, err)
-				continue
-			}
-			if tc.wantNote == "" && note != "" {
-				t.Errorf("%s：不应有提示，实际 %q", name, note)
-			}
-			if tc.wantNote != "" && !strings.Contains(note, tc.wantNote) {
-				t.Errorf("%s：提示应包含 %q，实际 %q", name, tc.wantNote, note)
 			}
 			continue
 		}
 		if err == nil {
-			t.Errorf("%s：应拒绝但通过了（note=%q）", name, note)
+			t.Errorf("%s：应拒绝但通过了", name)
 			continue
 		}
 		for _, want := range tc.wantErr {
@@ -491,18 +485,16 @@ func TestCheckVersionDevSuffixRules(t *testing.T) {
 				t.Errorf("%s：错误信息缺少 %q：\n%v", name, want, err)
 			}
 		}
-		// 只有"基础版本相同、后缀不同"才是 --strict-version 挡下的；基础版本不同时不该把锅甩给它
-		jb, _ := SplitVersion(tc.jsonVer)
-		pb, _ := SplitVersion(tc.prog)
-		if blamedStrict := strings.Contains(err.Error(), "已加 --strict-version"); blamedStrict != (tc.strict && jb == pb) {
-			t.Errorf("%s：是否归因于 --strict-version 不对（归因=%v）：\n%v", name, blamedStrict, err)
+		// --strict-version 已移除：报错里不该再提它
+		if strings.Contains(err.Error(), "strict") {
+			t.Errorf("%s：错误信息里不该再出现 strict：\n%v", name, err)
 		}
 	}
 
-	// 版本通过了，旧的 schema 字段照样拒绝（带不带后缀都一样）
-	for _, v := range []string{"0.2.1", "0.2.1-dev"} {
+	// 版本通过了，旧的 schema 字段照样拒绝（带不带后缀、补丁号是否相同都一样）
+	for _, v := range []string{"0.2.1", "0.2.1-dev", "0.2.9", "0.2"} {
 		data := fmt.Sprintf(`{"arena_version": %q, "schema": "arena-client/1"}`, v)
-		if _, err := CheckVersion([]byte(data), "0.2.1", false); err == nil || !strings.Contains(err.Error(), "删掉 schema") {
+		if err := CheckVersion([]byte(data), "0.2.1"); err == nil || !strings.Contains(err.Error(), "删掉 schema") {
 			t.Errorf("JSON %s：留着 schema 应拒绝并说明怎么改：%v", v, err)
 		}
 	}
@@ -527,24 +519,31 @@ func TestSplitVersion(t *testing.T) {
 	}
 }
 
-func TestCompareVersions(t *testing.T) {
+func TestMajorMinor(t *testing.T) {
 	for _, tc := range []struct {
-		a, b string
-		want int
-		ok   bool
+		in           string
+		major, minor int
+		ok           bool
 	}{
-		{"0.2.1", "0.2.1", 0, true},
-		{"0.2.1", "0.3.0", -1, true},
-		{"0.10.0", "0.9.9", 1, true}, // 按数字比，不是按字符串
-		{"1.0", "1.0.0", 0, true},
-		{"v1.2.3", "1.2.3", 0, true},
-		{"0.2.1-rc1", "0.2.1", 0, true}, // 预发布后缀不参与大小
-		{"nightly", "0.2.1", 0, false},
-		{"", "0.2.1", 0, false},
+		{"0.2.3", 0, 2, true},
+		{"0.2.3-dev", 0, 2, true},
+		{"v0.2", 0, 2, true},
+		{" 1.2.3 ", 1, 2, true},
+		{"0.10.0", 0, 10, true}, // 按数字，不是按字符串
+		{"0.2.3.4", 0, 2, true},
+		{"0.2.3-rc1+b5", 0, 2, true},
+		{"0.2-dev", 0, 2, true},
+		{"nightly", 0, 0, false},
+		{"0.2.x", 0, 0, false},
+		{"0.2.", 0, 0, false},
+		{"1", 0, 0, false},
+		{"", 0, 0, false},
+		{"a.b.c", 0, 0, false},
+		{"99999999999999999999.1.0", 0, 0, false}, // 溢出
 	} {
-		got, ok := CompareVersions(tc.a, tc.b)
-		if got != tc.want || ok != tc.ok {
-			t.Errorf("CompareVersions(%q, %q) = %d,%v 期望 %d,%v", tc.a, tc.b, got, ok, tc.want, tc.ok)
+		major, minor, ok := MajorMinor(tc.in)
+		if major != tc.major || minor != tc.minor || ok != tc.ok {
+			t.Errorf("MajorMinor(%q) = (%d, %d, %v)，期望 (%d, %d, %v)", tc.in, major, minor, ok, tc.major, tc.minor, tc.ok)
 		}
 	}
 }

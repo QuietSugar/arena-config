@@ -160,11 +160,5 @@ echo
 echo "完成。下一步："
 echo "  server 端：arena import-server --from-json $OUT/server.json"
 echo "  client 端：arena import-client --from-json $OUT/client.json"
-echo "arena_version = ${ARENA_VERSION}（取自本仓库的 VERSION 文件）"
-case "${ARENA_VERSION}" in
-  *-*)
-    echo "  版本号带后缀（开发版/候选版）：只有基础版本同为 ${ARENA_VERSION%%-*} 的程序会放行（它自己带不带后缀都行）。"
-    echo "  给已发布的程序用，请改成它 arena version 的输出（或从对应的发布 tag 检出本仓库再运行本脚本）。"
-    ;;
-esac
+echo "arena_version = ${ARENA_VERSION}（取自本仓库的 VERSION 文件；程序只比主.次版本 x.y，补丁号与 -dev 后缀不参与）"
 echo "旧文件未删除：${SRC}（建议移到 ~/backups/）"

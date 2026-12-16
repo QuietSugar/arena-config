@@ -124,12 +124,12 @@ arena check                                            # 确认连通
 - **client 绝不知道隧道内部**：`ParseClient` 直接拒绝非环回的 `target.hostname`；真实目标机只在 server.json。
 - **端口由 server 定**：`server.json.forward.remote_port` 是权威值，`client.json.target.port` 必须与之一致。
 - **混用由结构挡住**：client.json 有 `target`、server.json 有 `forward`；拿错的那份会被解析层拒绝，并点明"这是 server.json / client.json"。
-- **JSON 只有一个版本字段**：`"arena_version"`（`x.y.z`，即 `arena version` 输出的基础版本），**没有 `schema`**。`import-server` / `import-client` 在解析之前
-  先把它与程序版本（`arena version` 的输出）比对，比的是**基础版本**——去掉第一个 `-` 起的后缀
-  （`-dev` = 正在开发的同名版本）：`0.2.1-dev` 与 `0.2.1` 互通（提示一行"开发版"），`0.2.1` 与 `0.2.2`、`0.2.1-dev` 与 `0.2.2-dev` 不通；
-  `--strict-version`（默认关）要求完全一致。缺失 / 基础版本不一致 / 还留着旧的 `schema` 一律拒绝（"版本不匹配"）。
-  版本号的唯一来源是仓库根的 **`VERSION`** 文件（编译时嵌入）：master 上永远是**下一个版本的 `-dev`**
-  （如已发布 `0.2.2` 之后是 `0.2.3-dev`）；发版时去掉 `-dev` → 打 tag → 立刻升到再下一个 `-dev`，平时的提交一律不碰；
+- **JSON 只有一个版本字段**：`"arena_version"`（`x.y.z` 或 `x.y`，与 `arena version` 的输出同形），**没有 `schema`**。`import-server` / `import-client` 在解析之前
+  先把它与程序版本（`arena version` 的输出）比对，**只比 `MAJOR.MINOR`（前两段 `x.y`）**——补丁号与 `-dev` 等后缀不参与：
+  `0.2.2` 与 `0.2.3-dev`、`0.2.9` 互通，`0.2.x` 与 `0.3.x` 不通；**没有 `--strict-version`**。缺失 / `x.y` 不一致 / 还留着旧的 `schema` 一律拒绝（"版本不匹配"）。
+  兼容的判别：**改了 JSON 结构（或不兼容的行为）= 不兼容 → 发版时升 MINOR 并同步私有仓 JSON 的 `arena_version`**；只修 bug 才升 PATCH，JSON 不用动。
+  版本号的唯一来源是仓库根的 **`VERSION`** 文件（编译时嵌入）：master 上永远是**下一个版本的 `-dev`**（如已发布 `0.2.2` 之后是 `0.2.3-dev`），
+  `-dev` 只是展示标记（本地构建不冒充已发布版本），不参与匹配；发版时定号并去掉 `-dev` → 打 tag → 立刻为下一个版本加回 `-dev`，平时的提交一律不碰；
   带 `-dev` 的 `VERSION` 发不出去（`release.yml` 拒绝）。发布构建没有后缀；发版顺序与 JSON 同步见 [docs/release.md](docs/release.md)。
 - **两份配置都放私有仓** `…/data/config/arena/{server,client}.json`；公开仓只放模板。
 - `arena sync` 省略远端路径时落 `/tmp/arena`（故意选 /tmp，防止 `--delete` 误伤真实目录）。

@@ -28,7 +28,7 @@ import (
 
 // version 是程序版本 = VERSION 文件的内容（master 上如 "0.2.3-dev"，发版提交上如 "0.2.3"）；
 // 非发布构建遇到不带后缀的 VERSION 才补 "-dev"（见 buildVersion）。
-// server.json / client.json 的 arena_version 与它按「基础版本」比较（去掉 - 后缀；--strict-version 才要求完全一致）。
+// server.json / client.json 的 arena_version 与它只比「主.次版本」x.y（补丁号与 -dev 后缀不参与）。
 var version = buildVersion(arenaconfig.Version(), releaseBuild == "true")
 
 // releaseBuild 只由发布构建置为 "true"（.goreleaser.yaml 的 -X main.releaseBuild=true）。
@@ -45,7 +45,7 @@ type subcommand struct {
 }
 
 var commands = []subcommand{
-	{"version", "打印程序版本（同 --version，支持 --json）；JSON 里的 arena_version 的基础版本必须与它一致", runVersion},
+	{"version", "打印程序版本（同 --version，支持 --json）；JSON 里的 arena_version 的主.次版本（x.y）必须与它一致", runVersion},
 	{"probe", "探明当前环境的出网能力（GitHub 22/443、HTTPS、TLS 证书签发者），不依赖任何私钥", runProbe},
 	{"check", "连通性判定：如实转述 ssh 报错并给出处置建议，支持 --json", runCheck},
 	{"import-server", "server 端：把 server.json 变成可用环境（中转机 SSH / 隧道参数）", runImportServer},
