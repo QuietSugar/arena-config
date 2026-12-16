@@ -124,7 +124,7 @@ arena check                                            # 确认连通
 - **client 绝不知道隧道内部**：`ParseClient` 直接拒绝非环回的 `target.hostname`；真实目标机只在 server.json。
 - **端口由 server 定**：`server.json.forward.remote_port` 是权威值，`client.json.target.port` 必须与之一致。
 - **混用由结构挡住**：client.json 有 `target`、server.json 有 `forward`；拿错的那份会被解析层拒绝，并点明"这是 server.json / client.json"。
-- **JSON 只有一个版本字段**：`"arena_version"`（如 `0.2.1`），**没有 `schema`**。`import-server` / `import-client` 在解析之前
+- **JSON 只有一个版本字段**：`"arena_version"`（`x.y.z`，即 `arena version` 输出的基础版本），**没有 `schema`**。`import-server` / `import-client` 在解析之前
   先把它与程序版本（`arena version` 的输出）比对，比的是**基础版本**——去掉第一个 `-` 起的后缀
   （`-dev` = 正在开发的同名版本）：`0.2.1-dev` 与 `0.2.1` 互通（提示一行"开发版"），`0.2.1` 与 `0.2.2`、`0.2.1-dev` 与 `0.2.2-dev` 不通；
   `--strict-version`（默认关）要求完全一致。缺失 / 基础版本不一致 / 还留着旧的 `schema` 一律拒绝（"版本不匹配"）。

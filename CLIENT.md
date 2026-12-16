@@ -38,7 +38,7 @@ arena import-client --from-json /path/to/client.json
 arena check      # 期望：[OK] 可达：<目标机> <用户>
 ```
 
-固定版本：`ARENA_VERSION=v0.2.1 curl -fsSL ... | sh`
+固定版本：`ARENA_VERSION=v0.2.2 curl -fsSL ... | sh`
 > **JSON 与程序同版本**：`client.json` 里的 `"arena_version"` 与 `arena version` 的输出按基础版本比较
 > （`0.2.1-dev` 与 `0.2.1` 互通，`0.2.1` 与 `0.2.2` 不通；加 `--strict-version` 则要求完全一致），
 > 不匹配导入会直接拒绝（"版本不匹配"）；看版本：`arena version`。

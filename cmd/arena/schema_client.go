@@ -4,7 +4,7 @@ package main
 const clientSchemaDoc = `client.json 结构（顶层只有一个版本字段 arena_version，没有 schema）
 
 {
-  "arena_version": "<基础版本与 arena version 的输出一致，如 0.2.1>",
+  "arena_version": "<arena version 输出的基础版本（去掉 -dev 后缀）>",
   "ssh_keys": [
     { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
     { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
@@ -44,7 +44,7 @@ const clientSchemaDoc = `client.json 结构（顶层只有一个版本字段 are
 const serverSchemaDoc = `server.json 结构（顶层只有一个版本字段 arena_version，没有 schema）
 
 {
-  "arena_version": "<基础版本与 arena version 的输出一致，如 0.2.1>",
+  "arena_version": "<arena version 输出的基础版本（去掉 -dev 后缀）>",
   "ssh_keys": [
     { "name": "id_ed25519_arena",     "kind": "private", "mode": "600", "data_b64": "<base64>" },
     { "name": "id_ed25519_arena.pub", "kind": "public",  "mode": "644", "data_b64": "<base64>" }
