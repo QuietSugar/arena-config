@@ -16,12 +16,6 @@ import (
 	"strings"
 )
 
-// Schema 是两份 JSON 共用的版本串（结构互不相同，但同属一代格式）。
-const (
-	ServerSchema = "arena-server/1"
-	ClientSchema = "arena-client/1"
-)
-
 // 固定别名：ssh config 里的 Host 名，不由 JSON 指定。
 const (
 	TargetAlias  = "target"
@@ -32,19 +26,19 @@ const (
 // DefaultRemoteRoot 是 arena sync 省略远端路径时的默认值（/tmp 下，防止 --delete 误伤）。
 const DefaultRemoteRoot = "/tmp/arena"
 
-var schemaRe = regexp.MustCompile(`^arena-(server|client)/\d+$`)
-
 // ---------------------------------------------------------------------------
 // server 端
 // ---------------------------------------------------------------------------
 
 // ServerSecrets 是 server.json 的根结构：跑隧道的机器需要的一切。
 type ServerSecrets struct {
-	Schema   string       `json:"schema"` // arena-server/1
-	SSHKeys  []SSHKey     `json:"ssh_keys"`
-	Transit  TransitHost  `json:"transit"`   // 建隧道：ssh -R 到中转机
-	Forward  ForwardSpec  `json:"forward"`   // 转发什么、监听哪个端口（权威）
-	HostKeys []TransitKey `json:"host_keys"` // 只允许 alias=transit
+	// ArenaVersion 是程序版本（如 "0.2.1"），必须与导入它的 arena 一致（见 CheckVersion）。
+	// JSON 里只保留这一个版本字段，没有 schema。
+	ArenaVersion string       `json:"arena_version"`
+	SSHKeys      []SSHKey     `json:"ssh_keys"`
+	Transit      TransitHost  `json:"transit"`   // 建隧道：ssh -R 到中转机
+	Forward      ForwardSpec  `json:"forward"`   // 转发什么、监听哪个端口（权威）
+	HostKeys     []TransitKey `json:"host_keys"` // 只允许 alias=transit
 }
 
 // TransitHost 是连中转机的信息（建隧道 + 人工只读排查用）。
@@ -74,8 +68,11 @@ func ParseServer(data []byte) (*ServerSecrets, error) {
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, fmt.Errorf("JSON 解析失败：%w", err)
 	}
-	if s.Schema != ServerSchema {
-		return nil, fmt.Errorf("schema 不是 %s（实际 %q）—— 这是 server.json 吗？", ServerSchema, s.Schema)
+	if err := checkRole(data, "server"); err != nil {
+		return nil, err
+	}
+	if s.ArenaVersion == "" {
+		return nil, fmt.Errorf("缺少必需字段：arena_version（程序版本）")
 	}
 	if len(s.SSHKeys) == 0 {
 		return nil, fmt.Errorf("缺少必需字段：ssh_keys")
@@ -123,13 +120,14 @@ func (s *ServerSecrets) TunnelLine() string {
 // ClientSecrets 是 client.json 的根结构：沙箱经中转机跳到目标机所需的一切。
 // 刻意**不包含**真实目标地址、转发目标与 server 端凭据。
 type ClientSecrets struct {
-	Schema   string      `json:"schema"` // arena-client/1
-	SSHKeys  []SSHKey    `json:"ssh_keys"`
-	Transit  TransitHost `json:"transit"`
-	Target   TargetHost  `json:"target"`    // hostname 必须是本机环回
-	HostKeys []HostKey   `json:"host_keys"` // alias: target | transit
-	Github   *GithubHost `json:"github,omitempty"`
-	Tooling  Tooling     `json:"tooling"`
+	// ArenaVersion 是程序版本（如 "0.2.1"），必须与导入它的 arena 一致（见 CheckVersion）。
+	ArenaVersion string      `json:"arena_version"`
+	SSHKeys      []SSHKey    `json:"ssh_keys"`
+	Transit      TransitHost `json:"transit"`
+	Target       TargetHost  `json:"target"`    // hostname 必须是本机环回
+	HostKeys     []HostKey   `json:"host_keys"` // alias: target | transit
+	Github       *GithubHost `json:"github,omitempty"`
+	Tooling      Tooling     `json:"tooling"`
 }
 
 // TargetHost 是 client 侧看到的目标机入口。
@@ -173,8 +171,11 @@ func ParseClient(data []byte) (*ClientSecrets, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, fmt.Errorf("JSON 解析失败：%w", err)
 	}
-	if c.Schema != ClientSchema {
-		return nil, fmt.Errorf("schema 不是 %s（实际 %q）—— 这是 client.json 吗？", ClientSchema, c.Schema)
+	if err := checkRole(data, "client"); err != nil {
+		return nil, err
+	}
+	if c.ArenaVersion == "" {
+		return nil, fmt.Errorf("缺少必需字段：arena_version（程序版本）")
 	}
 	if len(c.SSHKeys) == 0 {
 		return nil, fmt.Errorf("缺少必需字段：ssh_keys")

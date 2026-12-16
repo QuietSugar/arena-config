@@ -103,7 +103,7 @@ ssh -F /tmp/x/.ssh/config -o UserKnownHostsFile=/tmp/x/.ssh/known_hosts <别名>
 ```bash
 # client：沙箱里
 arena import-client --from-stdin <<'JSON'
-{ "schema": "arena-client/1", ... }
+{ "arena_version": "x.y.z", ... }
 JSON
 
 # server：跑隧道的那台

@@ -49,7 +49,7 @@
 |---|---|
 | `scripts/install-arena.sh` | **冷启动入口**：从 GitHub Release 下载 `arena` 二进制并做 sha256 校验，装到 `~/bin` |
 | `scripts/tunnel-reverse.sh` | **server 端备用**：只做 `ssh -R` 启停/看护；正式入口是 `arena server tunnel`，本脚本保留给无二进制场景 |
-| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 / `env` 环境概况。两个入口互不复用：`import-server`（server.json → 中转机 SSH/隧道参数/只读诊断）、`import-client`（client.json → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`）。`arena server tunnel start|stop|status|run` 管隧道，`arena server doctor` 做中转机只读诊断 |
+| `cmd/arena/` | **Go 单二进制**（构建产物 `bin/arena`，走 GitHub Release 分发）：`import` 建环境 / `bootstrap` 自检修复 / `check` 连通判定 / `scan` 泄露审计 / `probe` 出网探测 / `sync` 代码同步 / `env` 环境概况 / `version` 程序版本（`arena version [--json]`）。两个入口互不复用：`import-server`（server.json → 中转机 SSH/隧道参数/只读诊断）、`import-client`（client.json → 密钥、ssh config、known_hosts、派生配置、`AGENTS.local.md`）。`arena server tunnel start|stop|status|run` 管隧道，`arena server doctor` 做中转机只读诊断 |
 | `internal/roleconfig/` | **两套互不复用的角色配置**：`ServerSecrets`(server.json) / `ClientSecrets`(client.json)，各自的解析校验、密钥配对、known_hosts 哈希（与 ssh-keygen -H 逐字节一致） |
 | `arena scan` | **泄露审计**：工作区 + git 全历史 + 不可达对象 + 敏感文件名 + 提交元数据（`--remote` 顺带查远端） |
 | `hooks/pre-commit` | 提交前拦截机密（敏感文件名 + 通用特征 + 本环境专属模式） |
@@ -123,7 +123,13 @@ arena check                                            # 确认连通
 
 - **client 绝不知道隧道内部**：`ParseClient` 直接拒绝非环回的 `target.hostname`；真实目标机只在 server.json。
 - **端口由 server 定**：`server.json.forward.remote_port` 是权威值，`client.json.target.port` 必须与之一致。
-- **schema 挡住混用**：`arena-server/1` 与 `arena-client/1` 互相导入会被解析层拒绝。
+- **混用由结构挡住**：client.json 有 `target`、server.json 有 `forward`；拿错的那份会被解析层拒绝，并点明"这是 server.json / client.json"。
+- **JSON 只有一个版本字段**：`"arena_version"`（如 `0.2.1`），**没有 `schema`**。`import-server` / `import-client` 在解析之前
+  先把它与程序版本（`arena version` 的输出）比对，比的是**基础版本**——去掉第一个 `-` 起的后缀
+  （`-dev` = 正在开发的同名版本）：`0.2.1-dev` 与 `0.2.1` 互通（提示一行"开发版"），`0.2.1` 与 `0.2.2`、`0.2.1-dev` 与 `0.2.2-dev` 不通；
+  `--strict-version`（默认关）要求完全一致。缺失 / 基础版本不一致 / 还留着旧的 `schema` 一律拒绝（"版本不匹配"）。
+  版本号的唯一来源是仓库根的 **`VERSION`** 文件（编译时嵌入）——**只在打 tag 时改**，平时的提交一律不碰；
+  非发布构建自动报 `<VERSION>-dev`，发布构建没有后缀。发版顺序与 JSON 同步见 [docs/release.md](docs/release.md)。
 - **两份配置都放私有仓** `…/data/config/arena/{server,client}.json`；公开仓只放模板。
 - `arena sync` 省略远端路径时落 `/tmp/arena`（故意选 /tmp，防止 `--delete` 误伤真实目录）。
 - `arena env` 只输出非机密概况（别名/默认路径/有无 GitHub）。

@@ -6,17 +6,23 @@
 ## 发版清单
 
 1. **确认 master 就绪**：CI 是绿的，代码是自洽的。
-2. **改默认版本号（最容易漏的一步）**：仓库里有三处写给"自动解析失败的人"看的
-   硬编码示例，发版时必须改成新 tag：
-   - `scripts/install-arena.sh` 头部注释的 `ARENA_VERSION` 示例（约第 8 行）
-   - `scripts/install-arena.sh` 解析失败报错里的提示（`ARENA_VERSION=vX.Y.Z ...`）
-   - `USAGE.md` 安装一节里的 `ARENA_VERSION=vX.Y.Z` 示例
+2. **改版本号（只有发版时才改，最容易漏的一步）**：
+   - **`VERSION`** 文件（仓库根，如 `0.2.2`，不带 `v`）——**版本号的唯一来源**：
+     二进制的 `arena --version` / `arena version` 读它（编译时嵌入），
+     server.json / client.json 里的 `arena_version` 的基础版本必须与它一致。
+   - 还有写给"自动解析失败的人"看的**硬编码示例**，必须同步改成新 tag：
+     - `scripts/install-arena.sh` 头部注释的 `ARENA_VERSION` 示例（约第 8 行）
+     - `scripts/install-arena.sh` 解析失败报错里的提示（`ARENA_VERSION=vX.Y.Z ...`）
+     - `USAGE.md` 安装一节、`CLIENT.md` 快速开始里的 `ARENA_VERSION=vX.Y.Z` 示例
+   - 漏改示例时 `go test ./...` 会红（`TestVersionExamplesMatchVersionFile`）。
+   - **平时的提交一律不碰 `VERSION`**；它只出现在"发版准备"这一个提交里。
 3. 提交并推送 master。
-4. 打 tag 并推送（tag 带 `v` 前缀）：
+4. 打 tag 并推送（tag 带 `v` 前缀，必须等于 `v` + `VERSION` 的内容，
+   否则 `release.yml` 第一步就失败、不会发版）：
 
    ```bash
-   git tag v0.2.1
-   git push origin v0.2.1
+   git tag vX.Y.Z        # = "v" + VERSION 文件的内容
+   git push origin vX.Y.Z
    ```
 
 5. 等 Actions 跑完后验证（**别只信 Release 页面**——资产齐全不等于用户装得上；
@@ -31,14 +37,39 @@
        | ARENA_INSTALL_DIR="$(mktemp -d)" sh
      ```
 
-   - `arena --version` 应输出新版本号。
+   - `arena --version` 应输出新版本号（发布构建没有 `-dev` 后缀；`release-smoke.yml` 会做精确比较）。
+6. **同步 JSON 的版本字段（发版的最后一步，不在本仓库里）**：`server.json` / `client.json` 里的
+   `"arena_version"` 必须改成新版本（它们在私有仓 `…/data/config/arena/` 里，本仓库够不着）。
+   `arena import-server` / `import-client` 会拿它和程序版本比基础版本，**不一致直接拒绝**（"版本不匹配"）；
+   所以升级程序之前先确认 JSON 已经同步，否则新版装好了却导不进环境。
+   若这次发版改动了 JSON 的**结构**，在发版说明里写明改了什么。
 
 ## 版本号从哪来
 
-- 二进制里的版本**不用手改**：`main.go` 的 `var version = "dev"` 由 GoReleaser
-  构建时注入（`.goreleaser.yaml` 的 `-X main.version={{ .Version }}`），
-  `.Version` 取自 tag（去掉 `v`），所以 `v0.2.1` 的 `--version` 输出是 `arena 0.2.1`。
-- 需要手改的永远只有上一步列出的**文档/脚本示例**，它们存在的意义是：
+- 二进制里的版本来自仓库根的 **`VERSION` 文件**（`version.go` 用 `go:embed` 编译时嵌入）。
+  不再靠 GoReleaser 的 ldflags 注入版本号，所以本地 `go build` 出来的二进制和发布版报的版本一致，
+  `vX.Y.Z` 的 `--version` 输出是 `arena X.Y.Z`。`release.yml` 在构建前校验 tag == `v` + `VERSION`。
+- ldflags 里只剩一个 `-X main.releaseBuild=true`：它**不是版本号**，只标记"发布构建"——
+  只有发布构建才会自更新（`arena bootstrap` 覆盖 `~/bin/arena`），开发者本地构建的二进制不会去换掉已安装的发布版。
+  `arena version --json` 的 `release_build` 字段能看出是哪一种。
+- **没打 tag 的构建报 `<VERSION>-dev`**：`VERSION` 只在发版时改，两次发版之间 master 上的代码仍是"最近一次发布的版本号"，
+  所以非发布构建（本地 `go build`、测试二进制）自动加 `-dev` 后缀，不冒充已发布的版本；发布构建没有后缀。
+  若 `VERSION` 文件自己带了后缀（如 `0.2.2-dev`），构建不会再叠加；但**打 tag 时 `VERSION` 必须是不带后缀的版本号**
+  （`release.yml` 校验 tag == `v` + `VERSION`，带 `-dev` 的发不出去）。
+- **版本比较规则**（`import-server` / `import-client`，issue #24 定稿）：JSON 的 `arena_version` 与程序版本各自去掉第一个 `-` 起的后缀，
+  比**基础版本**；基础版本相同 → 放行（后缀不同时提示一行"开发版"），不同 → `版本不匹配`。`--strict-version`（默认关）要求完全一致。
+
+  | JSON | 程序 | 结果 |
+  |---|---|---|
+  | `0.2.1-dev` | `0.2.1` | ✅ |
+  | `0.2.1` | `0.2.1-dev` | ✅ |
+  | `0.2.1-dev` | `0.2.1-dev` | ✅ |
+  | `0.2.1` | `0.2.2` | ❌ |
+  | `0.2.1-dev` | `0.2.2-dev` | ❌ |
+
+  这条规则的代价：master 上若改了 JSON 的**结构**而还没发版，`0.2.1-dev` 的 master 构建与已发布的 `0.2.1`
+  基础版本相同、互相放行，但对 JSON 的要求可能不同——这类变更应尽快发版，或在发版说明里写清楚。
+- 需要手改的另有上一步列出的**文档/脚本示例**，它们存在的意义是：
   自动解析 latest 失败的网络里，用户照抄示例也能装上当前版本。版本不一致 = 装到旧版。
 
 ## 规则

@@ -8,7 +8,7 @@
 //
 // 用法：
 //
-//	arena --version
+//	arena --version | arena version [--json]
 //	arena --help
 //	arena <子命令> [--json] [子命令参数]
 //
@@ -16,15 +16,26 @@
 //
 //	probe     探明当前环境的出网能力（GitHub 22/443、HTTPS、TLS 签发者）
 //
-// 版本由构建时 ldflags 注入：-X main.version={{ .Version }}
+// 版本来自仓库根的 VERSION 文件（编译时嵌入；唯一来源，见 version.go）。
 package main
 
 import (
 	"fmt"
 	"os"
+
+	arenaconfig "github.com/QuietSugar/arena-config"
 )
 
-var version = "dev"
+// version 是程序版本：发布构建 = VERSION 文件的内容（如 "0.2.1"）；开发构建 = VERSION + "-dev"（见 buildVersion）。
+// server.json / client.json 的 arena_version 与它按「基础版本」比较（去掉 - 后缀；--strict-version 才要求完全一致）。
+var version = buildVersion(arenaconfig.Version(), releaseBuild == "true")
+
+// releaseBuild 只由发布构建置为 "true"（.goreleaser.yaml 的 -X main.releaseBuild=true）。
+// 它**不是版本号**（版本号只来自 VERSION 文件），回答两个问题：这个二进制有没有资格自更新，
+// 以及它的版本号要不要带 -dev。自更新会覆盖 ~/bin/arena；开发者本地 go build 出来的二进制
+// 不该去换掉用户装好的发布版。（原先靠 version=="dev" 挡这一步；版本改为取自 VERSION 之后，
+// 这个守卫要单独保留。）
+var releaseBuild = "false"
 
 type subcommand struct {
 	name  string
@@ -33,6 +44,7 @@ type subcommand struct {
 }
 
 var commands = []subcommand{
+	{"version", "打印程序版本（同 --version，支持 --json）；JSON 里的 arena_version 的基础版本必须与它一致", runVersion},
 	{"probe", "探明当前环境的出网能力（GitHub 22/443、HTTPS、TLS 证书签发者），不依赖任何私钥", runProbe},
 	{"check", "连通性判定：如实转述 ssh 报错并给出处置建议，支持 --json", runCheck},
 	{"import-server", "server 端：把 server.json 变成可用环境（中转机 SSH / 隧道参数）", runImportServer},
@@ -58,8 +70,7 @@ func dispatch(args []string) int {
 		usage(os.Stdout)
 		return 0
 	case "--version", "-version":
-		fmt.Printf("arena %s\n", version)
-		return 0
+		return runVersion(nil)
 	}
 	for _, c := range commands {
 		if c.name == args[0] {

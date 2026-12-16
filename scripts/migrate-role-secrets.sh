@@ -29,6 +29,12 @@ OUT="$2"
 
 command -v python3 >/dev/null 2>&1 || { echo "需要 python3 做 JSON 解析" >&2; exit 1; }
 
+# JSON 里只保留一个版本字段 arena_version，取本仓库根的 VERSION 文件（与程序版本同源）
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ARENA_VERSION="$(tr -d '[:space:]' < "${ROOT}/VERSION" 2>/dev/null)"
+[ -n "${ARENA_VERSION}" ] || { echo "读不到 ${ROOT}/VERSION，无法确定 arena_version" >&2; exit 1; }
+export ARENA_VERSION
+
 mkdir -p "$OUT" || exit 1
 umask 077
 
@@ -36,6 +42,7 @@ python3 - "$SRC" "$OUT" <<'PY'
 import json, os, sys
 
 src_path, out_dir = sys.argv[1], sys.argv[2]
+arena_version = os.environ["ARENA_VERSION"]
 d = json.load(open(src_path))
 
 def die(msg):
@@ -81,7 +88,7 @@ else:
     local_target = "localhost:22"
 
 server = {
-    "schema": "arena-server/1",
+    "arena_version": arena_version,
     "ssh_keys": keys,
     "transit": {
         "host": tr.get("host") or tr.get("hostname") or "",
@@ -101,7 +108,7 @@ server = {
 }
 
 client = {
-    "schema": "arena-client/1",
+    "arena_version": arena_version,
     "ssh_keys": keys,
     "transit": server["transit"],
     "target": {

@@ -59,8 +59,8 @@ func latestReleaseTag(repo string) (string, error) {
 // selfUpdate 检查并安装最新 Release。
 // 返回 updated=true 表示这次真的换掉了二进制（调用方不能再声称"已是最新"）。
 func selfUpdate() (updated bool, err error) {
-	if version == "dev" {
-		return false, fmt.Errorf("开发构建（version=dev），跳过")
+	if releaseBuild != "true" {
+		return false, fmt.Errorf("开发构建（非 release 构建，版本号 %s），跳过自更新", version)
 	}
 	tag, err := latestReleaseTag(releaseRepo)
 	if err != nil {

@@ -13,8 +13,13 @@ builds:
     goarch:
       - amd64
       - arm64
+    # 版本号不再靠 ldflags 注入：二进制里的版本来自仓库根的 VERSION 文件（编译时嵌入，见 version.go）。
+    # release.yml 会先校验「tag == v + VERSION」，所以归档名里的 {{ .Version }}（取自 tag）与二进制一致。
+    # releaseBuild 不是版本号，只标记"这是发布构建"：只有它才会自更新（覆盖 ~/bin/arena），
+    # 也只有它报的版本没有 -dev 后缀（非发布构建报 <VERSION>-dev）。漏了这个 -X，
+    # release-smoke 对 `arena --version` 的精确比较会因为多出 -dev 而失败，发不出一个"自称开发版"的发布。
     ldflags:
-      - -s -w -X main.version={{ .Version }}
+      - -s -w -X main.releaseBuild=true
 
 archives:
   - formats: [tar.gz]

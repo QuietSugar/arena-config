@@ -68,6 +68,34 @@ arena server doctor            # 隧道健康 / 疑似假死（本地判断，�
 遇到「同名但内容不同」的密钥，整个导入会拒绝；推荐在 JSON 里把密钥取名 `arena_*` / `*_arena`
 （如 `id_ed25519_arena`），确认旧文件可以被替换时才加 `--force`（旧文件先备份）。
 规则全文：[docs/ssh-ownership.md](docs/ssh-ownership.md)。
+
+### JSON 里的版本字段 `arena_version`
+
+`server.json` / `client.json` 顶层只保留**一个**版本字段（没有 `schema`）：
+
+```json
+{ "arena_version": "0.2.1", ... }
+```
+
+- 导入时**先比对**它与程序版本（`arena version` 的输出，不含 `arena ` 前缀）。比的是**基础版本**——
+  去掉第一个 `-` 起的后缀（`-dev` 表示"正在开发的同名版本"）：
+
+  | JSON 的 `arena_version` | 程序版本 | 结果 |
+  |---|---|---|
+  | `0.2.1-dev` | `0.2.1` | ✅ 提示一行"开发版" |
+  | `0.2.1` | `0.2.1-dev` | ✅ 同上 |
+  | `0.2.1-dev` | `0.2.1-dev` | ✅ 同上 |
+  | `0.2.1` | `0.2.2` | ❌ `版本不匹配` |
+  | `0.2.1-dev` | `0.2.2-dev` | ❌ `版本不匹配` |
+
+- 加 `--strict-version`（`import-server` / `import-client`，默认关）则要求**完全一致**，连 `-dev` 也必须相同。
+- 缺失、基础版本不一致、或还留着旧的 `schema` 字段，都直接拒绝（`版本不匹配`），一个文件都不写；arena 不会自动改写 JSON。
+- 发布构建的版本没有后缀；本地 `go build` 出来的开发构建报 `<VERSION>-dev`（`arena version --json` 的 `release_build` 字段区分两者）。
+- 版本只在发版时变（[docs/release.md](docs/release.md)）。升级程序之前，先让 JSON 的提供者把
+  `arena_version` 同步成新版本，否则新版装好了却导不进环境。
+- **从旧格式迁移**（只有 `"schema": "arena-client/1"` 的 JSON）：删掉 `schema` 那一行，
+  加上 `"arena_version": "<arena version 的输出>"`。两个版本之间 JSON 结构有变化时，发版说明会写明。
+- 看自己程序的版本：`arena version`（或 `arena --version`）。
 在仓库目录里跑还会渲染出 `AGENTS.local.md`（环境专属规则）。
 
 ### 从旧格式迁移（自定义 alias → 固定 target / transit / github）
@@ -144,6 +172,7 @@ chmod 755 "$HOME/bin/arena" && "$HOME/bin/arena" bootstrap
 | 两端文件对比 | `arena sync status [远端路径]` |
 | 提交/推送前审计 | `arena scan [--remote]`（工作区+全历史+悬空对象查机密；amend/rebase 过的历史不再误报） |
 | 看网络通不通外网 | `arena probe [--json]` |
+| 看程序版本（JSON 的 `arena_version` 该写什么） | `arena version [--json]`（同 `arena --version`） |
 | 查看任何命令用法 | `arena <命令> --help` |
 
 改代码的固定循环（顺序不能乱）：

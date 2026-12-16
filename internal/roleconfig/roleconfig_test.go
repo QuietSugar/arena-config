@@ -3,12 +3,13 @@ package roleconfig
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 )
 
 const serverJSON = `{
-  "schema": "arena-server/1",
+  "arena_version": "0.2.1",
   "ssh_keys": [{"name": "id_ed25519", "kind": "private", "mode": "600", "data_b64": "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0="}],
   "transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"},
   "forward": {"remote_port": 2224, "local_target": "192.168.1.50:22"},
@@ -16,7 +17,7 @@ const serverJSON = `{
 }`
 
 const clientJSON = `{
-  "schema": "arena-client/1",
+  "arena_version": "0.2.1",
   "ssh_keys": [{"name": "id_ed25519", "kind": "private", "mode": "600", "data_b64": "LS0tLS1CRUdJTiBPUEVOU1NIIFBSSVZBVEUgS0VZLS0tLS0="}],
   "transit": {"host": "203.0.113.10", "user": "root", "key": "id_ed25519"},
   "target": {"hostname": "127.0.0.1", "port": 2224, "user": "dev", "key": "id_ed25519"},
@@ -47,7 +48,7 @@ func TestParseServer(t *testing.T) {
 
 func TestParseServerRejects(t *testing.T) {
 	cases := map[string]string{
-		"schema 是 client":  strings.Replace(serverJSON, "arena-server/1", "arena-client/1", 1),
+		"缺 arena_version":  strings.Replace(serverJSON, `"arena_version": "0.2.1",`, "", 1),
 		"缺 local_target":   strings.Replace(serverJSON, `"local_target": "192.168.1.50:22"`, `"local_target": ""`, 1),
 		"端口为 0":            strings.Replace(serverJSON, `"remote_port": 2224`, `"remote_port": 0`, 1),
 		"local_target 无冒号": strings.Replace(serverJSON, "192.168.1.50:22", "192.168.1.50", 1),
@@ -93,7 +94,7 @@ func TestParseClientRejectsRealTargetIP(t *testing.T) {
 
 func TestParseClientRejects(t *testing.T) {
 	cases := map[string]string{
-		"schema 是 server":     strings.Replace(clientJSON, "arena-client/1", "arena-server/1", 1),
+		"缺 arena_version":     strings.Replace(clientJSON, `"arena_version": "0.2.1",`, "", 1),
 		"端口为 0":               strings.Replace(clientJSON, `"port": 2224`, `"port": 0`, 1),
 		"host_keys alias 非法":  strings.Replace(clientJSON, `"alias": "transit"`, `"alias": "diag"`, 1),
 		"缺 transit.host":      strings.Replace(clientJSON, `"host": "203.0.113.10", "user": "root"`, `"host": "", "user": "root"`, 1),
@@ -120,13 +121,17 @@ func mustJSON(v any) []byte {
 	return b
 }
 
-// 两种 schema 不能互相导入：这是"两份配置不混杂"的机制保证。
-func TestSchemaNotInterchangeable(t *testing.T) {
-	if _, err := ParseClient([]byte(serverJSON)); err == nil {
-		t.Error("server.json 不能被当作 client 导入")
+// 两种 JSON 不能互相导入：这是"两份配置不混杂"的机制保证。
+// 原先靠 schema 字段区分；JSON 里只保留版本字段之后，改看结构（client 有 target，server 有 forward），
+// 并且错误信息要直接点明"这是另一个角色的文件"。
+func TestRolesNotInterchangeable(t *testing.T) {
+	_, err := ParseClient([]byte(serverJSON))
+	if err == nil || !strings.Contains(err.Error(), "这是 server.json") {
+		t.Errorf("server.json 不能被当作 client 导入，且应点明角色：%v", err)
 	}
-	if _, err := ParseServer([]byte(clientJSON)); err == nil {
-		t.Error("client.json 不能被当作 server 导入")
+	_, err = ParseServer([]byte(clientJSON))
+	if err == nil || !strings.Contains(err.Error(), "这是 client.json") {
+		t.Errorf("client.json 不能被当作 server 导入，且应点明角色：%v", err)
 	}
 }
 
@@ -376,6 +381,184 @@ func TestValidateKeyName(t *testing.T) {
 	for _, good := range []string{"id_ed25519", "id_ed25519.pub", "id_ed25519_arena", "arena_main", "github_deploy", "myconfig"} {
 		if err := ValidateKeyName(good); err != nil {
 			t.Errorf("ValidateKeyName(%q) 不应拒绝：%v", good, err)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// issue #24-C：JSON 与程序版本一致
+// ---------------------------------------------------------------------------
+
+func TestCheckVersion(t *testing.T) {
+	ok := `{"arena_version": "0.2.1", "ssh_keys": []}`
+	for name, tc := range map[string]struct {
+		json, prog string
+		wantErr    []string // 错误信息必须包含的片段；空 = 应通过
+	}{
+		"一致":                 {ok, "0.2.1", nil},
+		"JSON 带 v 前缀也认":      {`{"arena_version": "v0.2.1"}`, "0.2.1", nil},
+		"程序带 v 前缀也认":         {ok, "v0.2.1", nil},
+		"JSON 比程序新":          {`{"arena_version": "0.3.0"}`, "0.2.1", []string{"版本不匹配", `"0.3.0"`, `"0.2.1"`, "JSON 比程序新", "ARENA_VERSION=v0.3.0"}},
+		"JSON 比程序旧":          {`{"arena_version": "0.2.0"}`, "0.2.1", []string{"版本不匹配", "JSON 比程序旧", "同步成"}},
+		"版本串无法比较大小":          {`{"arena_version": "nightly"}`, "0.2.1", []string{"版本不匹配", `"nightly"`}},
+		"完全没有版本字段":           {`{"ssh_keys": []}`, "0.2.1", []string{`缺少 "arena_version"`, `"arena_version": "0.2.1"`}},
+		"版本为空串":              {`{"arena_version": ""}`, "0.2.1", []string{`缺少 "arena_version"`}},
+		"开发版程序：提示里给基础版本":     {`{"ssh_keys": []}`, "0.2.1-dev", []string{`缺少 "arena_version"`, `"arena_version": "0.2.1"`}},
+		"旧格式：只有 schema":      {`{"schema": "arena-client/1"}`, "0.2.1", []string{"旧格式", `"schema": "arena-client/1"`, "删掉 schema", `"arena_version": "0.2.1"`}},
+		"版本对但还留着 schema":     {`{"schema": "arena-server/1", "arena_version": "0.2.1"}`, "0.2.1", []string{`"schema"`, "删掉 schema"}},
+		"JSON 语法错":           {`{"arena_version": `, "0.2.1", []string{"JSON 解析失败"}},
+		"arena_version 类型不对": {`{"arena_version": 2}`, "0.2.1", []string{"JSON 解析失败"}},
+	} {
+		_, err := CheckVersion([]byte(tc.json), tc.prog, false)
+		if len(tc.wantErr) == 0 {
+			if err != nil {
+				t.Errorf("%s：应通过，实际 %v", name, err)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s：应报错但通过", name)
+			continue
+		}
+		for _, want := range tc.wantErr {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s：错误信息缺少 %q：\n%v", name, want, err)
+			}
+		}
+	}
+}
+
+// issue #24「版本比较规则（定稿）」：允许 -dev 差异，按基础版本比较。
+// 前五行与 issue 里的示例表逐行对应，不要随手改。
+func TestCheckVersionDevSuffixRules(t *testing.T) {
+	for _, tc := range []struct {
+		jsonVer, prog string
+		strict        bool
+		wantNote      string   // 通过时 note 必须包含的片段；空 = 不应有任何提示
+		wantErr       []string // 非空 = 应拒绝，且错误信息包含这些片段
+	}{
+		// ---- issue 示例表（默认模式）----
+		{"0.2.1-dev", "0.2.1", false, "开发版", nil},
+		{"0.2.1", "0.2.1-dev", false, "开发版", nil},
+		{"0.2.1-dev", "0.2.1-dev", false, "开发版", nil},
+		{"0.2.1", "0.2.2", false, "", []string{"版本不匹配", "JSON 比程序旧"}},
+		{"0.2.1-dev", "0.2.2-dev", false, "", []string{"版本不匹配", "JSON 比程序旧", `"0.2.1-dev"`, `"0.2.2-dev"`}},
+		// ---- 没有后缀：不应有任何提示 ----
+		{"0.2.1", "0.2.1", false, "", nil},
+		{"v0.2.1", "0.2.1", false, "", nil},
+		// ---- --strict-version：完全一致才行 ----
+		{"0.2.1", "0.2.1", true, "", nil},
+		{"v0.2.1", "0.2.1", true, "", nil},
+		{"0.2.1-dev", "0.2.1-dev", true, "开发版", nil},
+		{"0.2.1-dev", "0.2.1", true, "", []string{"版本不匹配", "--strict-version", "后缀也必须相同"}},
+		{"0.2.1", "0.2.1-dev", true, "", []string{"版本不匹配", "--strict-version", "后缀也必须相同"}},
+		{"0.2.1", "0.2.2", true, "", []string{"版本不匹配", "JSON 比程序旧"}},
+		// ---- 其它后缀同样只比基础版本；提示不把 -rc1 叫成"开发版" ----
+		{"0.2.1-rc1", "0.2.1", false, "带后缀的版本", nil},
+		{"0.2.1+build5", "0.2.1", false, "带后缀的版本", nil},
+		{"0.2.1", "0.2.1-rc1", false, "带后缀的版本", nil},
+		// ---- 比的是数字而不是字符串；JSON 更新时点明方向 ----
+		{"0.10.0-dev", "0.9.0", false, "", []string{"JSON 比程序新", "ARENA_VERSION=v0.10.0"}},
+		// ---- 基础版本无法解析：不猜 ----
+		{"nightly-dev", "0.2.1-dev", false, "", []string{"版本不匹配", `"nightly-dev"`}},
+	} {
+		name := fmt.Sprintf("JSON %s / 程序 %s / strict=%v", tc.jsonVer, tc.prog, tc.strict)
+		data := fmt.Sprintf(`{"arena_version": %q}`, tc.jsonVer)
+		note, err := CheckVersion([]byte(data), tc.prog, tc.strict)
+		if len(tc.wantErr) == 0 {
+			if err != nil {
+				t.Errorf("%s：应通过，实际 %v", name, err)
+				continue
+			}
+			if tc.wantNote == "" && note != "" {
+				t.Errorf("%s：不应有提示，实际 %q", name, note)
+			}
+			if tc.wantNote != "" && !strings.Contains(note, tc.wantNote) {
+				t.Errorf("%s：提示应包含 %q，实际 %q", name, tc.wantNote, note)
+			}
+			continue
+		}
+		if err == nil {
+			t.Errorf("%s：应拒绝但通过了（note=%q）", name, note)
+			continue
+		}
+		for _, want := range tc.wantErr {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s：错误信息缺少 %q：\n%v", name, want, err)
+			}
+		}
+		// 只有"基础版本相同、后缀不同"才是 --strict-version 挡下的；基础版本不同时不该把锅甩给它
+		jb, _ := SplitVersion(tc.jsonVer)
+		pb, _ := SplitVersion(tc.prog)
+		if blamedStrict := strings.Contains(err.Error(), "已加 --strict-version"); blamedStrict != (tc.strict && jb == pb) {
+			t.Errorf("%s：是否归因于 --strict-version 不对（归因=%v）：\n%v", name, blamedStrict, err)
+		}
+	}
+
+	// 版本通过了，旧的 schema 字段照样拒绝（带不带后缀都一样）
+	for _, v := range []string{"0.2.1", "0.2.1-dev"} {
+		data := fmt.Sprintf(`{"arena_version": %q, "schema": "arena-client/1"}`, v)
+		if _, err := CheckVersion([]byte(data), "0.2.1", false); err == nil || !strings.Contains(err.Error(), "删掉 schema") {
+			t.Errorf("JSON %s：留着 schema 应拒绝并说明怎么改：%v", v, err)
+		}
+	}
+}
+
+func TestSplitVersion(t *testing.T) {
+	for _, tc := range []struct{ in, base, suffix string }{
+		{"0.2.1", "0.2.1", ""},
+		{"v0.2.1", "0.2.1", ""},
+		{"0.2.1-dev", "0.2.1", "-dev"},
+		{"v0.2.1-dev", "0.2.1", "-dev"},
+		{" 0.2.1-rc1 ", "0.2.1", "-rc1"},
+		{"0.2.1+build5", "0.2.1", "+build5"},
+		{"0.2.1-rc1+b5", "0.2.1", "-rc1+b5"},
+		{"nightly", "nightly", ""},
+		{"", "", ""},
+	} {
+		base, suffix := SplitVersion(tc.in)
+		if base != tc.base || suffix != tc.suffix {
+			t.Errorf("SplitVersion(%q) = (%q, %q)，期望 (%q, %q)", tc.in, base, suffix, tc.base, tc.suffix)
+		}
+	}
+}
+
+func TestCompareVersions(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want int
+		ok   bool
+	}{
+		{"0.2.1", "0.2.1", 0, true},
+		{"0.2.1", "0.3.0", -1, true},
+		{"0.10.0", "0.9.9", 1, true}, // 按数字比，不是按字符串
+		{"1.0", "1.0.0", 0, true},
+		{"v1.2.3", "1.2.3", 0, true},
+		{"0.2.1-rc1", "0.2.1", 0, true}, // 预发布后缀不参与大小
+		{"nightly", "0.2.1", 0, false},
+		{"", "0.2.1", 0, false},
+	} {
+		got, ok := CompareVersions(tc.a, tc.b)
+		if got != tc.want || ok != tc.ok {
+			t.Errorf("CompareVersions(%q, %q) = %d,%v 期望 %d,%v", tc.a, tc.b, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+// 解析层对 arena_version 缺失同样兜底（即使有人绕过 CheckVersion 直接调 ParseXxx）。
+func TestParseRequiresArenaVersion(t *testing.T) {
+	for name, parse := range map[string]func() error{
+		"server": func() error {
+			_, err := ParseServer([]byte(strings.Replace(serverJSON, `"arena_version": "0.2.1",`, "", 1)))
+			return err
+		},
+		"client": func() error {
+			_, err := ParseClient([]byte(strings.Replace(clientJSON, `"arena_version": "0.2.1",`, "", 1)))
+			return err
+		},
+	} {
+		if err := parse(); err == nil || !strings.Contains(err.Error(), "arena_version") {
+			t.Errorf("%s：缺 arena_version 应报错并点名该字段：%v", name, err)
 		}
 	}
 }

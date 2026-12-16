@@ -17,6 +17,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # 版本号的唯一来源是仓库根的 VERSION：tag 与它不一致就不发版
+      # （否则二进制里的版本、归档名、JSON 里的 arena_version 会三处对不上）。
+      - name: tag 必须等于 v + VERSION 文件
+        run: |
+          want="v$(tr -d '[:space:]' < VERSION)"
+          if [ "${GITHUB_REF_NAME}" != "${want}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} 与 VERSION 文件（${want}）不一致。先把 VERSION 改成新版本并推到 master，再打 tag；已推送的 tag 不能复用，需要升版本号。"
+            exit 1
+          fi
       - uses: goreleaser/goreleaser-action@v6
         with:
           args: release --clean

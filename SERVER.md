@@ -44,6 +44,10 @@ arena server tunnel start
 arena server tunnel status     # 期望 running (127.0.0.1:<port> -> <local_target>)
 ```
 
+> **JSON 与程序同版本**：`server.json` 里的 `"arena_version"` 与 `arena version` 的输出按基础版本比较
+> （`0.2.1-dev` 与 `0.2.1` 互通，`0.2.1` 与 `0.2.2` 不通；加 `--strict-version` 则要求完全一致），
+> 不匹配导入会直接拒绝（"版本不匹配"）。
+
 启动时会提示 `client.json 的 target.port 必须等于 <port>` —— 这是**唯一需要和 client 对齐的值**。
 
 > **导入不会覆盖你 `~/.ssh` 里已有的东西**：先打印写盘计划，同名但内容不同的密钥会整个拒绝
